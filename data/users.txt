@@ -1,0 +1,5 @@
+ServerRoom,1,0,0,0
+FinanceVault,1,1,0,0
+HRRecords,1,1,0,0
+LabProjects,1,1,1,0
+PublicLobby,1,1,1,1

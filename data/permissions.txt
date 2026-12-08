@@ -1,0 +1,12 @@
+U001,blossom,ohdghu456,ADMIN,0
+U002,bubbles,vzhhw456,MANAGER,1
+U003,buttercup,wrxjk456,EMPLOYEE,2
+U004,mojo,hyLo456,GUEST,6
+U005,professor,vflhqfh456,ADMIN,0
+U006,mayor,slfnoh456,GUEST,5
+U007,msbellam,vhfuhw456,MANAGER,0
+U008,him,fkdrv456,GUEST,7
+U009,fuzzy,oxpsnlqv456,EMPLOYEE,3
+U010,princess,prqhb456,GUEST,5
+BAD_LINE_MISSING_FIELDS
+U011,invalid_role_user,whvw456,SUPERHERO,0
