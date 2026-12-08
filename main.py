@@ -231,7 +231,7 @@ def _extract_single_character(
     img: PILImage.Image,
     poly_norm: list[tuple[float, float]] | None,
 ) -> PILImage.Image:
-    """Flood-fills strictly outside the character's dark cartoon outline so ONLY the exact body silhouette remains."""
+    """Flood-fills strictly outside the character's dark cartoon outline and applies a soft whitish rim glow."""
     rgba = img.convert("RGBA")
     w, h = rgba.size
 
@@ -268,7 +268,6 @@ def _extract_single_character(
                     stack.append((nx, ny))
             continue
 
-        # Stop ONLY at the solid black cartoon ink outline surrounding each character's body
         is_black_outline = (r < 105 and g < 105 and b < 105)
         if is_black_outline:
             continue
@@ -280,7 +279,6 @@ def _extract_single_character(
 
     rgba = _keep_largest_island(rgba)
 
-    # Clean 1px edge trim so no colored anti-alias fringe remains outside the black ink line
     r_ch, g_ch, b_ch, a_ch = rgba.split()
     a_ch = a_ch.filter(ImageFilter.MinFilter(3))
     rgba = PILImage.merge("RGBA", (r_ch, g_ch, b_ch, a_ch))
@@ -288,14 +286,23 @@ def _extract_single_character(
     bbox = rgba.getbbox()
     cropped = rgba.crop(bbox) if bbox else rgba
 
-    # Subtle soft white rim around the clean silhouette
-    pad = 12
+    # Soft two-layer whitish silhouette glow so characters stand out gently without looking harsh
+    pad = 22
     cw, ch = cropped.size
     canvas = PILImage.new("RGBA", (cw + pad * 2, ch + pad * 2), (0, 0, 0, 0))
-    glow_alpha = cropped.split()[3].filter(ImageFilter.GaussianBlur(4))
-    glow_layer = PILImage.new("RGBA", cropped.size, (255, 250, 254, 130))
-    glow_layer.putalpha(glow_alpha)
-    canvas.paste(glow_layer, (pad, pad), glow_layer)
+    base_alpha = PILImage.new("L", (cw + pad * 2, ch + pad * 2), 0)
+    base_alpha.paste(cropped.split()[3], (pad, pad))
+
+    outer_alpha = base_alpha.filter(ImageFilter.GaussianBlur(11)).point(lambda v: int(v * 0.42))
+    outer_glow = PILImage.new("RGBA", canvas.size, (255, 252, 255, 255))
+    outer_glow.putalpha(outer_alpha)
+
+    inner_alpha = base_alpha.filter(ImageFilter.GaussianBlur(4)).point(lambda v: int(v * 0.65))
+    inner_glow = PILImage.new("RGBA", canvas.size, (255, 252, 255, 255))
+    inner_glow.putalpha(inner_alpha)
+
+    canvas = PILImage.alpha_composite(canvas, outer_glow)
+    canvas = PILImage.alpha_composite(canvas, inner_glow)
     canvas.paste(cropped, (pad, pad), cropped)
     return canvas
 
@@ -309,7 +316,6 @@ def prepare_character_sprites() -> dict[str, Texture2D]:
 
     if ppg_path:
         ppg_img = PILImage.open(ppg_path).convert("RGBA")
-        # Bubbles' right boundary steps out to 0.402 at y=0.50..0.60 (below Blossom's left arm) to fully enclose Bubbles' hand
         poly_specs = {
             "bubbles": [
                 (0.02, 0.28), (0.375, 0.28), (0.375, 0.48), (0.402, 0.50),
@@ -325,7 +331,7 @@ def prepare_character_sprites() -> dict[str, Texture2D]:
         }
         for key, poly in poly_specs.items():
             clean_im = _extract_single_character(ppg_img, poly)
-            out_file = f"assets/v9_sprite_{key}.png"
+            out_file = f"assets/v10_sprite_{key}.png"
             clean_im.save(out_file)
             tex = load_texture(out_file)
             set_texture_filter(tex, TEXTURE_FILTER_BILINEAR)
@@ -334,7 +340,7 @@ def prepare_character_sprites() -> dict[str, Texture2D]:
     if mojo_path:
         mojo_img = PILImage.open(mojo_path).convert("RGBA")
         clean_mojo = _extract_single_character(mojo_img, None)
-        out_mojo = "assets/v9_sprite_mojo.png"
+        out_mojo = "assets/v10_sprite_mojo.png"
         clean_mojo.save(out_mojo)
         tex = load_texture(out_mojo)
         set_texture_filter(tex, TEXTURE_FILTER_BILINEAR)
@@ -383,8 +389,14 @@ def draw_sparkle_4pt(cx: float, cy: float, r: float, color):
     for a, b in [(top, c2), (c2, rgt), (rgt, c3), (c3, bot), (bot, c4), (c4, lft), (lft, c1), (c1, top)]:
         draw_triangle_ccw(center, b, a, color)
 
+def draw_intro_white_aura(cx: float, cy: float, anim_t: float, phase: float = 0.0):
+    """Draws a gentle, breathing whitish ambient glow behind each character on the first screen."""
+    pulse = 1.0 + 0.05 * math.sin(anim_t * 3.0 + phase)
+    for rad, alpha in [(82, 16), (62, 24), (44, 32)]:
+        draw_circle(int(cx), int(cy), rad * pulse, (255, 250, 253, alpha))
+
 def draw_cartoon_beam_trail(start_x: float, start_y: float, end_x: float, end_y: float, color, width_end: float, anim_t: float):
-    """Draws a visible, translucent pastel trail that fades out smoothly from the bottom as characters fly away."""
+    """Draws a sleek, longer, translucent pastel trail that fades out smoothly from the bottom as characters fly away."""
     dx = end_x - start_x
     dy = end_y - start_y
     length = math.hypot(dx, dy)
@@ -392,30 +404,30 @@ def draw_cartoon_beam_trail(start_x: float, start_y: float, end_x: float, end_y:
         return
     nx, ny = -dy / length, dx / length
 
-    # Smoothly dissolve the trail from the bottom/origin upward as the character streaks away
-    tail_lift = min(max((anim_t - 0.15) / 0.95, 0.0), 0.82)
-    fade_out = max(1.0 - max((anim_t - 0.55) / 0.65, 0.0), 0.0)
+    # Slower tail_lift keeps the trail visibly longer while still dissolving smoothly from the bottom
+    tail_lift = min(max((anim_t - 0.25) / 1.15, 0.0), 0.72)
+    fade_out = max(1.0 - max((anim_t - 0.72) / 0.63, 0.0), 0.0)
 
-    main_pastel = lighten_color(color, 0.25)
-    inner_glow = lighten_color(color, 0.55)
+    main_pastel = lighten_color(color, 0.24)
+    inner_glow = lighten_color(color, 0.56)
 
-    segments = 20
+    segments = 24
     layers = [
-        (2.05, 95, main_pastel),
-        (1.35, 148, main_pastel),
-        (0.72, 188, inner_glow),
+        (1.65, 92, main_pastel),
+        (1.12, 148, main_pastel),
+        (0.58, 192, inner_glow),
     ]
     for scale_w, max_alpha, col in layers:
         for s in range(segments):
             f0 = tail_lift + (1.0 - tail_lift) * (s / segments)
             f1 = tail_lift + (1.0 - tail_lift) * ((s + 1) / segments)
-            seg_t = ((s + 0.5) / segments) ** 1.45
+            seg_t = ((s + 0.5) / segments) ** 1.4
             alpha = int(max_alpha * seg_t * fade_out)
             if alpha <= 1:
                 continue
 
-            w0 = (8.0 + (width_end - 8.0) * f0) * scale_w
-            w1 = (8.0 + (width_end - 8.0) * f1) * scale_w
+            w0 = (5.0 + (width_end - 5.0) * f0) * scale_w
+            w1 = (5.0 + (width_end - 5.0) * f1) * scale_w
             x0, y0 = start_x + dx * f0, start_y + dy * f0
             x1, y1 = start_x + dx * f1, start_y + dy * f1
 
@@ -427,25 +439,25 @@ def draw_cartoon_beam_trail(start_x: float, start_y: float, end_x: float, end_y:
             draw_triangle_ccw(p1, p2, p3, c)
             draw_triangle_ccw(p1, p3, p4, c)
 
-    # Luminous sparkles along the upper half of the fading trail
-    for i in range(1, 6):
-        frac = tail_lift + (1.0 - tail_lift) * (0.40 + 0.55 * (i / 6.0))
-        sx = start_x + dx * frac + math.sin(anim_t * 14.0 + i * 2.1) * 14.0
-        sy = start_y + dy * frac + math.cos(anim_t * 14.0 + i * 2.1) * 14.0
-        sp_alpha = int(215 * (i / 6.0) * fade_out)
+    # Delicate sparkles along the upper half of the elongated trail
+    for i in range(1, 7):
+        frac = tail_lift + (1.0 - tail_lift) * (0.32 + 0.65 * (i / 7.0))
+        sx = start_x + dx * frac + math.sin(anim_t * 14.0 + i * 2.1) * 10.0
+        sy = start_y + dy * frac + math.cos(anim_t * 14.0 + i * 2.1) * 10.0
+        sp_alpha = int(215 * (i / 7.0) * fade_out)
         if sp_alpha > 4:
-            draw_sparkle_4pt(sx, sy, 5.5 + 4.5 * (i / 6.0), with_alpha(inner_glow, sp_alpha))
+            draw_sparkle_4pt(sx, sy, 4.5 + 3.5 * (i / 7.0), with_alpha(inner_glow, sp_alpha))
 
 def draw_sprite_key(sprites: dict[str, Texture2D], key: str, cx: int, cy: int, size: int, tint=WHITE):
     """Draws a character sprite centered at (cx, cy) with proportional body scale across all 4 characters."""
     tex = sprites.get(key)
     if tex and tex.id > 0:
         scale_comp = {
-            "bubbles":   2.25,
-            "blossom":   2.68,
-            "buttercup": 2.25,
-            "mojo":      2.35,
-        }.get(key, 2.3)
+            "bubbles":   2.32,
+            "blossom":   2.75,
+            "buttercup": 2.32,
+            "mojo":      2.42,
+        }.get(key, 2.35)
         aspect = tex.width / max(tex.height, 1)
         draw_h = size * scale_comp
         draw_w = draw_h * aspect
@@ -564,8 +576,8 @@ def main():
             clear_background(HEART_BAND_1)
 
             fly_expand = 0.0
-            if app_stage == "FLY_OUT" and anim_t > 0.35:
-                t_exp = (anim_t - 0.35) / 0.80
+            if app_stage == "FLY_OUT" and anim_t > 0.45:
+                t_exp = (anim_t - 0.45) / 0.90
                 fly_expand = (t_exp ** 2.0) * 95.0
 
             pulse = math.sin(anim_t * 3.2) * 0.55
@@ -586,8 +598,8 @@ def main():
             draw_star(115, 465, 13, -star_rot, STAR_YELLOW, outline=True)
             draw_star(1165, 465, 13, star_rot, STAR_YELLOW, outline=True)
 
-            if app_stage == "FLY_OUT" and anim_t > 0.45:
-                fade_a = int(min((anim_t - 0.45) / 0.70, 1.0) * 255)
+            if app_stage == "FLY_OUT" and anim_t > 0.55:
+                fade_a = int(min((anim_t - 0.55) / 0.80, 1.0) * 255)
                 draw_rectangle_gradient_v(0, 0, 1280, 720, with_alpha(BG_DEEP_BLUE, fade_a), with_alpha(BG_ROYAL_PURPLE, fade_a))
 
             hover = math.sin(anim_t * 3.8) * 7.0
@@ -596,19 +608,25 @@ def main():
                 bx, by   = 525, int(268 + hover)
                 bcx, bcy = 750, int(288 - hover)
                 mjx, mjy = 975, int(292 + hover * 0.8)
+
+                # Subtle whitish ambient glow behind each character on the first screen
+                draw_intro_white_aura(bux, buy, anim_t, 0.0)
+                draw_intro_white_aura(bx, by, anim_t, 1.5)
+                draw_intro_white_aura(bcx, bcy, anim_t, 3.0)
+                draw_intro_white_aura(mjx, mjy, anim_t, 4.5)
             else:
                 p = anim_t
-                bux, buy = int(305 - p * 1180), int(292 - p * 500)
-                bx, by   = int(525 - p * 110),  int(268 - p * 1080)
-                bcx, bcy = int(750 + p * 1180), int(288 - p * 500)
-                mjx, mjy = int(975 + p * 1120), int(292 + p * 720)
+                bux, buy = int(305 - p * 1450), int(292 - p * 620)
+                bx, by   = int(525 - p * 135),  int(268 - p * 1320)
+                bcx, bcy = int(750 + p * 1450), int(288 - p * 620)
+                mjx, mjy = int(975 + p * 1380), int(292 + p * 880)
 
-                draw_cartoon_beam_trail(305, 292, bux, buy, BUBBLES_BLUE, 48.0, anim_t)
-                draw_cartoon_beam_trail(525, 268, bx, by, BLOSSOM_PINK, 50.0, anim_t)
-                draw_cartoon_beam_trail(750, 288, bcx, bcy, BUTTERCUP_GREEN, 48.0, anim_t)
-                draw_cartoon_beam_trail(975, 292, mjx, mjy, MOJO_PURPLE, 46.0, anim_t)
+                draw_cartoon_beam_trail(305, 292, bux, buy, BUBBLES_BLUE, 27.0, anim_t)
+                draw_cartoon_beam_trail(525, 268, bx, by, BLOSSOM_PINK, 28.0, anim_t)
+                draw_cartoon_beam_trail(750, 288, bcx, bcy, BUTTERCUP_GREEN, 27.0, anim_t)
+                draw_cartoon_beam_trail(975, 292, mjx, mjy, MOJO_PURPLE, 26.0, anim_t)
 
-                if anim_t >= 1.15:
+                if anim_t >= 1.35:
                     app_stage = "LOGIN"
 
             draw_sprite_key(sprites, "bubbles", bux, buy, 86)
