@@ -1,0 +1,11 @@
+101,Blossom,ADMIN
+102,Buttercup,MANAGER
+103,Bubbles,EMPLOYEE
+104,Professor_Utonium,ADMIN
+105,Mayor_Townsville,MANAGER
+106,Sara_Bellum,EMPLOYEE
+107,Mojo_Jojo,GUEST
+108,Fuzzy_Lumpkins,GUEST
+bad_line_missing_fields
+107,Mojo_Duplicate,GUEST
+109,HIM,UNKNOWN_ROLE

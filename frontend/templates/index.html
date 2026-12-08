@@ -1,0 +1,805 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VAULTIFY // Powerpuff Girls RBAC & Threat Detection</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}" />
+</head>
+<body data-role="ADMIN">
+
+  <!-- =========================================================
+       STAGE 1: NEO-BRUTALIST LOGIN SCREEN (WITH WELCOME 3D ART)
+       ========================================================= -->
+  <div id="loginScreen" class="login-screen">
+    <div class="login-container">
+      <!-- Left: Welcome 3D Hero Showcase -->
+      <div class="login-hero neo-card bg-pink">
+        <div class="login-hero-top">
+          <span class="brand-badge mono">VAULTIFY // CS-111</span>
+          <span class="brand-ver mono">PURE C++ ENGINE</span>
+        </div>
+        <h1 class="login-brand">VAULTIFY</h1>
+        <p class="login-tagline">Role-Based Access Control &amp; Suspicious Behaviour Simulator</p>
+
+        <div class="welcome-stage neo-card bg-white">
+          <img src="/assets/webp/01_welcome_dashboard.webp" alt="Powerpuff Girls Welcome Animation" class="mascot-3d welcome-anim" />
+        </div>
+
+        <div class="login-feature-pills mono">
+          <span class="mini-pill bg-yellow">4×5 RBAC MATRIX</span>
+          <span class="mini-pill bg-cyan">3 DETECTION RULES</span>
+          <span class="mini-pill bg-green">HAND-WRITTEN SEARCH/SORT</span>
+        </div>
+      </div>
+
+      <!-- Right: Role Login Card + Character Dropdown + reCAPTCHA -->
+      <div class="login-form-card neo-card bg-white">
+        <div class="card-header bg-yellow">
+          <span>AGENT LOGIN // SELECT YOUR ROLE</span>
+          <span class="mono">RBAC GATE</span>
+        </div>
+
+        <div class="login-form-body">
+          <!-- Selected Role Live Character Preview -->
+          <div id="loginRolePreview" class="role-preview-card neo-card bg-pink">
+            <img id="loginPreviewImg" src="/assets/webp/04_module_rbac_admin.webp" alt="Selected Role Character" class="mascot-3d preview-char-img" />
+            <div class="preview-char-info">
+              <div class="mono preview-kicker">ACTIVE CHARACTER</div>
+              <div id="loginPreviewTitle" class="preview-char-name">BLOSSOM // ADMIN</div>
+              <div id="loginPreviewDesc" class="preview-char-desc">Full 5/5 RBAC clearance across all Townsville Vault resources.</div>
+            </div>
+          </div>
+
+          <!-- Operator Name -->
+          <label class="form-label" style="margin-top:14px;">
+            OPERATOR CODENAME
+            <input id="loginUsername" type="text" class="neo-input" value="Commander Blossom" maxlength="30" placeholder="Enter your codename..." />
+          </label>
+
+          <!-- Custom Character Role Dropdown -->
+          <div class="form-label" style="margin-top:14px;">
+            SELECT ROLE (WITH CHARACTER)
+            <div id="roleDropdown" class="custom-select">
+              <button type="button" id="roleDropdownBtn" class="custom-select-trigger neo-input" onclick="toggleRoleDropdown()">
+                <div class="select-option-inner">
+                  <img id="selectedRoleThumb" src="/assets/webp/04_module_rbac_admin.webp" alt="Admin" class="dropdown-thumb" />
+                  <div>
+                    <div id="selectedRoleLabel" class="option-title">ADMIN — Blossom</div>
+                    <div id="selectedRoleSub" class="option-sub mono">Clearance: 5/5 Resources</div>
+                  </div>
+                </div>
+                <span class="dropdown-caret mono">▼</span>
+              </button>
+
+              <div id="roleDropdownMenu" class="custom-select-menu neo-card bg-white hidden">
+                <button type="button" class="custom-option active" onclick="selectLoginRole('ADMIN')">
+                  <img src="/assets/webp/04_module_rbac_admin.webp" alt="Blossom" class="dropdown-thumb" />
+                  <div class="option-text">
+                    <div class="option-title">ADMIN — Blossom</div>
+                    <div class="option-sub mono">Full System Clearance (5/5)</div>
+                  </div>
+                  <span class="role-badge role-ADMIN">ADMIN</span>
+                </button>
+                <button type="button" class="custom-option" onclick="selectLoginRole('MANAGER')">
+                  <img src="/assets/webp/05_module_detection_manager.webp" alt="Buttercup" class="dropdown-thumb" />
+                  <div class="option-text">
+                    <div class="option-title">MANAGER — Buttercup</div>
+                    <div class="option-sub mono">Reports &amp; Records Clearance (4/5)</div>
+                  </div>
+                  <span class="role-badge role-MANAGER">MANAGER</span>
+                </button>
+                <button type="button" class="custom-option" onclick="selectLoginRole('EMPLOYEE')">
+                  <img src="/assets/webp/03_module_info_data.webp" alt="Bubbles" class="dropdown-thumb" />
+                  <div class="option-text">
+                    <div class="option-title">EMPLOYEE — Bubbles</div>
+                    <div class="option-sub mono">Public &amp; General Docs (2/5)</div>
+                  </div>
+                  <span class="role-badge role-EMPLOYEE">EMPLOYEE</span>
+                </button>
+                <button type="button" class="custom-option" onclick="selectLoginRole('GUEST')">
+                  <img src="/assets/webp/06_module_locked_guest.webp" alt="Mojo Jojo" class="dropdown-thumb" />
+                  <div class="option-text">
+                    <div class="option-title">GUEST — Mojo Jojo</div>
+                    <div class="option-sub mono">Restricted Public Only (1/5)</div>
+                  </div>
+                  <span class="role-badge role-GUEST">GUEST</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Neo-Brutalist reCAPTCHA Widget -->
+          <div class="recaptcha-box neo-card bg-paper" style="margin-top:16px;">
+            <div class="recaptcha-left">
+              <button type="button" id="recaptchaBtn" class="recaptcha-checkbox" onclick="triggerRecaptcha()" aria-label="Verify human">
+                <span id="recaptchaIcon" class="recaptcha-icon"></span>
+              </button>
+              <div>
+                <div id="recaptchaLabel" class="recaptcha-text">I'm not a villainous bot</div>
+                <div id="recaptchaSub" class="recaptcha-sub mono">Click to verify Townsville clearance</div>
+              </div>
+            </div>
+            <div class="recaptcha-brand">
+              <div class="recaptcha-shield mono">🛡</div>
+              <div class="recaptcha-brand-name mono">reCAPTCHA</div>
+              <div class="recaptcha-brand-sub mono">VAULT-GUARD</div>
+            </div>
+          </div>
+
+          <div id="loginError" class="inline-alert hidden"></div>
+
+          <button type="button" id="loginSubmitBtn" class="neo-btn btn-lg bg-green full-width" style="margin-top:16px;" onclick="handleLogin()">
+            🚀 ENTER VAULTIFY COMMAND CENTER
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       STAGE 2: FULL-SCREEN 0% → 100% BATTLE LOADING SCREEN
+       ========================================================= -->
+  <div id="bootLoaderScreen" class="boot-screen hidden">
+    <div class="boot-card neo-card bg-yellow">
+      <div class="boot-top mono">
+        <span id="bootRoleTag" class="badge-pill bg-pink">ADMIN // BLOSSOM</span>
+        <span class="badge-pill bg-white">BOOTING C++ ENGINE</span>
+      </div>
+
+      <div class="boot-stage neo-card bg-white">
+        <img src="/assets/webp/02_loading_screen.webp" alt="Powerpuff Girls 360 Battle Loader" class="mascot-3d boot-battle-img" />
+      </div>
+
+      <h2 class="boot-title">INITIALIZING VAULTIFY...</h2>
+      <div id="bootStatusText" class="boot-status mono">Spawning pure C++ backend (vaultify.exe)...</div>
+
+      <!-- Chunky Neo-Brutalist 0-100% Progress Bar -->
+      <div class="progress-shell">
+        <div id="bootProgressFill" class="progress-fill" style="width:0%;"></div>
+      </div>
+      <div class="progress-meta mono">
+        <span id="bootStepLabel">STEP 1/5</span>
+        <span id="bootPercentLabel">0%</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MINI ACTION LOADER OVERLAY (FOR SUBSEQUENT C++ CALLS)
+       ========================================================= -->
+  <div id="loadingOverlay" class="overlay hidden" aria-hidden="true">
+    <div class="loading-box neo-card bg-yellow">
+      <img src="/assets/webp/02_loading_screen.webp" alt="Powerpuff Battle Loader" class="loader-mascot" />
+      <div class="loader-title">RUNNING C++ ENGINE...</div>
+      <div id="loadingMessage" class="loader-sub mono">Executing vaultify.exe via subprocess</div>
+    </div>
+  </div>
+
+  <!-- REGISTER USER MODAL (Option 2) -->
+  <div id="registerModal" class="overlay hidden" aria-hidden="true">
+    <div class="modal-box neo-card bg-white">
+      <div class="modal-header bg-pink">
+        <span>REGISTER NEW USER (OPTION 2)</span>
+        <button class="neo-btn btn-small bg-white" onclick="closeRegisterModal()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <label class="form-label">USER ID (POSITIVE INT)
+            <input id="regId" type="number" min="1" class="neo-input mono" placeholder="e.g. 110" />
+          </label>
+          <label class="form-label">FULL NAME (NO COMMAS)
+            <input id="regName" type="text" maxlength="30" class="neo-input" placeholder="e.g. Princess_Morbucks" />
+          </label>
+          <label class="form-label">ASSIGN ROLE
+            <select id="regRole" class="neo-input">
+              <option value="ADMIN">ADMIN (Blossom)</option>
+              <option value="MANAGER">MANAGER (Buttercup)</option>
+              <option value="EMPLOYEE" selected>EMPLOYEE (Bubbles)</option>
+              <option value="GUEST">GUEST (Mojo Jojo)</option>
+            </select>
+          </label>
+        </div>
+        <div id="regError" class="inline-alert hidden"></div>
+        <div class="modal-actions">
+          <button class="neo-btn bg-white" onclick="closeRegisterModal()">CANCEL</button>
+          <button class="neo-btn bg-green" onclick="submitRegisterUser()">+ SAVE TO C++ BACKEND</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MOJO AUTO-LOCKOUT CRITICAL MODAL (06_module_locked_guest.webp) -->
+  <div id="mojoModal" class="overlay hidden" aria-hidden="true">
+    <div class="modal-box mojo-modal neo-card bg-white">
+      <div class="modal-header bg-red text-white">
+        <span>⚠ CRITICAL AUTO-LOCKOUT TRIGGERED (RISK ≥ 10)</span>
+        <button class="neo-btn btn-small bg-yellow" onclick="closeMojoModal()">✕</button>
+      </div>
+      <div class="modal-body mojo-modal-body">
+        <div class="mojo-stage">
+          <img src="/assets/webp/06_module_locked_guest.webp" alt="Mojo Jojo Locked" class="mascot-3d mascot-mojo" />
+        </div>
+        <div class="mojo-info">
+          <div class="stamp stamp-denied">INTRUDER LOCKED!</div>
+          <p class="mojo-desc">
+            The C++ Risk Engine detected user(s) at or above <strong>LOCK_THRESHOLD = 10</strong> and wrote their sorted IDs to <code class="mono">locked_users.txt</code>.
+          </p>
+          <div id="mojoLockedList" class="locked-pill-row"></div>
+          <div class="modal-actions" style="justify-content:flex-start; margin-top:16px;">
+            <button class="neo-btn bg-purple text-white" onclick="closeMojoModal(); switchTab('risk');">INSPECT RISK LEADERBOARD</button>
+            <button class="neo-btn bg-white" onclick="closeMojoModal()">DISMISS</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       STAGE 3: MAIN APP SHELL (HIDDEN UNTIL LOGIN + 100% BOOT)
+       ========================================================= -->
+  <div id="appShell" class="app-shell hidden">
+    <!-- PERSISTENT LEFT SIDEBAR (SHOWS LOGGED-IN ROLE CHARACTER!) -->
+    <aside class="sidebar">
+      <div id="sidebarAgentCard" class="brand-card neo-card role-accent-bg">
+        <div class="brand-top">
+          <span id="sidebarRoleBadge" class="brand-badge mono">ADMIN</span>
+          <span class="brand-ver mono">ONLINE</span>
+        </div>
+        <h1 class="brand-title">VAULTIFY</h1>
+        <p id="sidebarAgentName" class="brand-sub">Commander Blossom</p>
+        <div class="sidebar-mascot-wrap">
+          <img id="sidebarRoleMascot" src="/assets/webp/04_module_rbac_admin.webp" alt="Logged-in Character" class="mascot-3d sidebar-mascot float-bob" />
+        </div>
+      </div>
+
+      <nav class="nav-groups">
+        <div class="nav-group">
+          <div class="nav-group-title">00 // COMMAND HUB</div>
+          <button class="nav-btn active" data-tab="dashboard" onclick="switchTab('dashboard')">
+            <span class="nav-num mono">HQ</span> Dashboard &amp; Stats
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-title">01 // DATA &amp; USERS</div>
+          <button class="nav-btn" data-tab="loader" onclick="switchTab('loader')">
+            <span class="nav-num mono">01</span> Data Loader
+          </button>
+          <button class="nav-btn" data-tab="users" onclick="switchTab('users')">
+            <span class="nav-num mono">2-3</span> Users &amp; RBAC Matrix
+          </button>
+          <button class="nav-btn" data-tab="access" onclick="switchTab('access')">
+            <span class="nav-num mono">04</span> Manual Access Check
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-title">02 // DETECTION &amp; RISK</div>
+          <button class="nav-btn" data-tab="detect" onclick="switchTab('detect')">
+            <span class="nav-num mono">05</span> Detection &amp; Alerts
+          </button>
+          <button class="nav-btn" data-tab="risk" onclick="switchTab('risk')">
+            <span class="nav-num mono">06</span> Risk &amp; Auto-Lock
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-title">03 // ANALYTICS &amp; REPORTS</div>
+          <button class="nav-btn" data-tab="searchsort" onclick="switchTab('searchsort')">
+            <span class="nav-num mono">7-8</span> Search &amp; Sort Lab
+          </button>
+          <button class="nav-btn" data-tab="heatmap" onclick="switchTab('heatmap')">
+            <span class="nav-num mono">09</span> 2D Access Heatmap
+          </button>
+          <button class="nav-btn" data-tab="report" onclick="switchTab('report')">
+            <span class="nav-num mono">10</span> Security Report
+          </button>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer neo-card bg-yellow">
+        <button class="neo-btn bg-white full-width btn-small" onclick="logoutToLogin()">↩ SWITCH ROLE / LOGOUT</button>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT AREA -->
+    <div class="main-wrap">
+      <!-- TOP STATUS BAR -->
+      <header class="topbar">
+        <div class="stat-pills">
+          <div class="stat-pill neo-card bg-white">
+            <span class="stat-label">DATA</span>
+            <span id="statDataStatus" class="stat-val badge-pill bg-yellow">EMPTY</span>
+          </div>
+          <div class="stat-pill neo-card bg-cyan">
+            <span class="stat-label">USERS</span>
+            <span id="statTotalUsers" class="stat-val mono">0</span>
+          </div>
+          <div class="stat-pill neo-card bg-yellow">
+            <span class="stat-label">ALERTS</span>
+            <span id="statTotalAlerts" class="stat-val mono">0</span>
+          </div>
+          <div class="stat-pill neo-card bg-red text-white">
+            <span class="stat-label">LOCKED</span>
+            <span id="statLockedUsers" class="stat-val mono">0</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <div id="topbarRoleChip" class="topbar-role-chip neo-card role-accent-bg">
+            <img id="topbarRoleThumb" src="/assets/webp/04_module_rbac_admin.webp" alt="Role" class="topbar-thumb" />
+            <span id="topbarRoleText" class="mono">ADMIN // BLOSSOM</span>
+          </div>
+          <button class="neo-btn bg-purple text-white" onclick="runDetectionEngine(true)">🛡 RUN DETECT</button>
+        </div>
+      </header>
+
+      <!-- TOAST BANNER -->
+      <div id="toast" class="toast hidden"></div>
+
+      <!-- FLOATING LOGGED-IN ROLE COMPANION BADGE (FOLLOWS AROUND THE APP) -->
+      <div id="roleCompanion" class="role-companion neo-card role-accent-bg" title="Your logged-in Powerpuff Guardian">
+        <img id="companionImg" src="/assets/webp/04_module_rbac_admin.webp" alt="Active Guardian" class="mascot-3d companion-img float-bob" />
+        <div id="companionSpeech" class="companion-bubble mono">BLOSSOM ON DUTY!</div>
+      </div>
+
+      <!-- TAB PANELS -->
+      <main class="content-area">
+        <!-- ================= TAB 0: DASHBOARD OVERVIEW (TOTAL STATS) ================= -->
+        <section id="tab-dashboard" class="tab-panel active">
+          <div id="dashHeroCard" class="hero-banner neo-card role-accent-bg pop-in">
+            <div class="hero-text">
+              <span id="dashEyebrow" class="eyebrow mono">WELCOME BACK // ADMIN SESSION</span>
+              <h2 id="dashWelcomeTitle">COMMAND CENTER: BLOSSOM</h2>
+              <p id="dashWelcomeDesc">All C++ Vaultify modules are online. Review total security stats below or jump directly into any module from the left navigation bar.</p>
+              <div class="hero-actions">
+                <button class="neo-btn btn-lg bg-white" onclick="switchTab('users')">👥 USERS &amp; RBAC</button>
+                <button class="neo-btn btn-lg bg-yellow" onclick="runDetectionEngine(true)">🛡 RUN DETECTION</button>
+                <button class="neo-btn btn-lg bg-green" onclick="switchTab('report'); exportReport();">📄 EXPORT REPORT</button>
+              </div>
+            </div>
+            <div class="hero-art">
+              <img id="dashHeroMascot" src="/assets/webp/04_module_rbac_admin.webp" alt="Dashboard Character" class="mascot-3d mascot-hero float-bob" />
+            </div>
+          </div>
+
+          <!-- TOTAL STATS KPI GRID -->
+          <div class="kpi-grid">
+            <div class="neo-card kpi-card bg-cyan pop-in">
+              <div class="kpi-label mono">TOTAL USERS</div>
+              <div id="kpiUsers" class="kpi-value mono">0</div>
+              <div class="kpi-sub">Validated from users.txt</div>
+            </div>
+            <div class="neo-card kpi-card bg-green pop-in">
+              <div class="kpi-label mono">ACCESS REQUESTS</div>
+              <div id="kpiRequests" class="kpi-value mono">0</div>
+              <div class="kpi-sub">Processed by C++ RBAC</div>
+            </div>
+            <div class="neo-card kpi-card bg-yellow pop-in">
+              <div class="kpi-label mono">SECURITY ALERTS</div>
+              <div id="kpiAlerts" class="kpi-value mono">0</div>
+              <div class="kpi-sub">Across 3 detection rules</div>
+            </div>
+            <div class="neo-card kpi-card bg-red text-white pop-in">
+              <div class="kpi-label mono">LOCKED ACCOUNTS</div>
+              <div id="kpiLocked" class="kpi-value mono">0</div>
+              <div class="kpi-sub">Risk Score ≥ 10 threshold</div>
+            </div>
+          </div>
+
+          <!-- DASHBOARD BOTTOM: ROLE CLEARANCE + QUICK MODULE JUMP -->
+          <div class="two-col">
+            <div class="neo-card bg-white panel-block">
+              <div class="card-header role-accent-bg">
+                <span id="dashClearanceTitle">YOUR ROLE CLEARANCE (ADMIN)</span>
+                <span class="mono">RBAC MATRIX ROW</span>
+              </div>
+              <div id="dashClearanceList" class="clearance-list">
+                <div class="empty-cell">Loading RBAC clearance...</div>
+              </div>
+            </div>
+
+            <div class="neo-card bg-white panel-block">
+              <div class="card-header bg-yellow">
+                <span>QUICK MODULE LAUNCHER</span>
+                <span class="mono">11 C++ OPTIONS</span>
+              </div>
+              <div class="quick-grid">
+                <button class="neo-btn bg-cyan" onclick="switchTab('loader')">01 // Data Loader</button>
+                <button class="neo-btn bg-pink" onclick="switchTab('users')">2-3 // Users &amp; Matrix</button>
+                <button class="neo-btn bg-green" onclick="switchTab('access')">04 // Manual Check</button>
+                <button class="neo-btn bg-purple text-white" onclick="switchTab('detect')">05 // Detection Engine</button>
+                <button class="neo-btn bg-red text-white" onclick="switchTab('risk')">06 // Risk &amp; Lockout</button>
+                <button class="neo-btn bg-yellow" onclick="switchTab('searchsort')">7-8 // Search &amp; Sort</button>
+                <button class="neo-btn bg-green" onclick="switchTab('heatmap')">09 // 2D Heatmap</button>
+                <button class="neo-btn bg-white" onclick="switchTab('report')">10 // Security Report</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= TAB 1: DATA LOADER (OPTION 1) ================= -->
+        <section id="tab-loader" class="tab-panel">
+          <div class="hero-banner neo-card bg-cyan">
+            <div class="hero-text">
+              <span class="eyebrow mono">OPTION 1 // CRASH-PROOF FILE INGESTION</span>
+              <h2>DATA LOADER &amp; VALIDATION CONSOLE</h2>
+              <p>Loads <code>users.txt</code>, <code>permissions.txt</code>, <code>requests.txt</code>, and <code>rules.txt</code> through the C++ validation engine. Malformed lines, duplicate IDs, and impossible timestamps are skipped safely without crashing.</p>
+              <div class="hero-actions">
+                <button class="neo-btn btn-lg bg-pink" onclick="loadAllData()">⚡ RELOAD ALL DATA FILES</button>
+                <button class="neo-btn btn-lg bg-yellow" onclick="runDetectionEngine(true)">🛡 RELOAD + RUN DETECTION</button>
+              </div>
+            </div>
+            <div class="hero-art">
+              <img src="/assets/webp/03_module_info_data.webp" alt="Bubbles Data Loader" class="mascot-3d mascot-hero float-bob" />
+            </div>
+          </div>
+
+          <div class="summary-grid" id="loadSummaryGrid"></div>
+
+          <div class="neo-card console-card bg-white">
+            <div class="card-header bg-yellow">
+              <span>C++ VALIDATION CONSOLE (SKIPPED &amp; LOADED REPORT)</span>
+              <span class="mono">FR-05 .. FR-09</span>
+            </div>
+            <div id="validationConsole" class="console-body mono">
+              &gt; Waiting for operator...
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= TAB 2: USERS & RBAC MATRIX (OPTIONS 2 & 3) ================= -->
+        <section id="tab-users" class="tab-panel">
+          <div class="hero-banner neo-card bg-pink">
+            <div class="hero-text">
+              <span class="eyebrow mono">OPTIONS 2 &amp; 3 // ROLE-BASED ACCESS CONTROL</span>
+              <h2>USER DIRECTORY &amp; 2D PERMISSION MATRIX</h2>
+              <p>Register new users, update roles inline, and inspect the <strong>4 Roles × 5 Resources</strong> C++ permission matrix (Least Privilege: all cells start DENIED).</p>
+              <div class="hero-actions">
+                <button class="neo-btn btn-lg bg-green" onclick="openRegisterModal()">+ REGISTER NEW USER</button>
+                <button class="neo-btn btn-lg bg-white" onclick="loadAllData()">↻ REFRESH FROM C++</button>
+              </div>
+            </div>
+            <div class="hero-art">
+              <img src="/assets/webp/04_module_rbac_admin.webp" alt="Blossom RBAC Admin" class="mascot-3d mascot-hero float-bob" />
+            </div>
+          </div>
+
+          <div class="neo-card bg-white panel-block">
+            <div class="card-header bg-cyan">
+              <span>REGISTERED USERS (INLINE ROLE CHANGE = OPTION 3)</span>
+              <span id="usersCountBadge" class="mono">0 USERS</span>
+            </div>
+            <div class="table-wrap">
+              <table class="neo-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>NAME</th>
+                    <th>ROLE</th>
+                    <th>CHANGE ROLE</th>
+                    <th>FAILED</th>
+                    <th>RISK SCORE</th>
+                    <th>STATUS</th>
+                  </tr>
+                </thead>
+                <tbody id="usersTableBody">
+                  <tr><td colspan="7" class="empty-cell">No users loaded yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="neo-card bg-white panel-block">
+            <div class="card-header bg-pink">
+              <span>2D RBAC PERMISSION MATRIX (4 ROLES × 5 RESOURCES)</span>
+              <span class="mono">int permissions[4][5]</span>
+            </div>
+            <div class="table-wrap">
+              <table class="neo-table matrix-table">
+                <thead>
+                  <tr>
+                    <th>ROLE \ RESOURCE</th>
+                    <th>PUBLIC_NOTICES</th>
+                    <th>GENERAL_DOCS</th>
+                    <th>EMPLOYEE_RECORDS *</th>
+                    <th>FINANCIAL_REPORTS *</th>
+                    <th>SYSTEM_SETTINGS *</th>
+                  </tr>
+                </thead>
+                <tbody id="matrixTableBody">
+                  <tr><td colspan="6" class="empty-cell">Load data to inspect the 2D RBAC matrix.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="matrix-footnote mono">* Sensitive resources monitored by the OFF_HOURS detection rule.</div>
+          </div>
+        </section>
+
+        <!-- ================= TAB 3: MANUAL ACCESS CHECK (OPTION 4) ================= -->
+        <section id="tab-access" class="tab-panel">
+          <div class="two-col">
+            <div class="neo-card bg-white panel-block">
+              <div class="card-header bg-pink">
+                <span>MANUAL ACCESS CHECK (OPTION 4)</span>
+                <span class="mono">checkAccess()</span>
+              </div>
+              <div class="card-pad">
+                <div class="access-hero-mini">
+                  <img id="accessCheckMascot" src="/assets/webp/04_module_rbac_admin.webp" alt="Role Mascot" class="mascot-3d mascot-sm float-bob" />
+                  <p>Select any registered user and target resource. The C++ RBAC matrix evaluates the decision and logs it to <code>access_history.txt</code>.</p>
+                </div>
+                <div class="form-grid">
+                  <label class="form-label">SELECT USER
+                    <select id="checkUserSelect" class="neo-input mono">
+                      <option value="">-- Load data first --</option>
+                    </select>
+                  </label>
+                  <label class="form-label">SELECT RESOURCE
+                    <select id="checkResourceSelect" class="neo-input mono">
+                      <option value="PUBLIC_NOTICES">PUBLIC_NOTICES</option>
+                      <option value="GENERAL_DOCS">GENERAL_DOCS</option>
+                      <option value="EMPLOYEE_RECORDS">EMPLOYEE_RECORDS (Sensitive)</option>
+                      <option value="FINANCIAL_REPORTS">FINANCIAL_REPORTS (Sensitive)</option>
+                      <option value="SYSTEM_SETTINGS">SYSTEM_SETTINGS (Sensitive)</option>
+                    </select>
+                  </label>
+                </div>
+                <button class="neo-btn btn-lg bg-cyan full-width" style="margin-top:14px;" onclick="runManualAccessCheck()">🔍 CHECK ACCESS</button>
+
+                <div id="accessStampArea" class="stamp-area hidden">
+                  <div id="accessStampBadge" class="stamp"></div>
+                  <div id="accessStampReason" class="mono stamp-reason"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="neo-card bg-white panel-block">
+              <div class="card-header bg-green">
+                <span>LIVE ACCESS HISTORY FEED (access_history.txt)</span>
+                <span id="historyCountBadge" class="mono">0 ENTRIES</span>
+              </div>
+              <div id="accessHistoryFeed" class="history-feed">
+                <div class="empty-cell">No manual access checks logged yet.</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= TAB 4: DETECTION ENGINE (OPTION 5) ================= -->
+        <section id="tab-detect" class="tab-panel">
+          <div class="hero-banner neo-card bg-yellow">
+            <div class="hero-text">
+              <span class="eyebrow mono">OPTION 5 // SUSPICIOUS BEHAVIOUR ENGINE</span>
+              <h2>REQUEST PROCESSING &amp; THREAT DETECTION</h2>
+              <p>Processes all requests in file order against the 2D RBAC matrix and evaluates all 3 C++ security rules: <code>REPEATED_DENIALS</code>, <code>PRIVILEGE_PROBING</code>, and <code>OFF_HOURS</code>.</p>
+              <div class="hero-actions">
+                <button class="neo-btn btn-lg bg-purple text-white" onclick="runDetectionEngine(true)">🛡 RUN DETECTION ENGINE</button>
+              </div>
+            </div>
+            <div class="hero-art">
+              <img src="/assets/webp/05_module_detection_manager.webp" alt="Buttercup Detection Radar" class="mascot-3d mascot-hero float-bob" />
+            </div>
+          </div>
+
+          <div class="rules-legend">
+            <div class="neo-card rule-chip bg-white">
+              <span class="tag tag-high">REPEATED_DENIALS</span>
+              <span>≥ n denied requests within w seconds</span>
+            </div>
+            <div class="neo-card rule-chip bg-white">
+              <span class="tag tag-purple">PRIVILEGE_PROBING</span>
+              <span>Denied on ≥ n distinct resources within w seconds</span>
+            </div>
+            <div class="neo-card rule-chip bg-white">
+              <span class="tag tag-yellow">OFF_HOURS</span>
+              <span>Sensitive resource accessed between start &amp; end hour</span>
+            </div>
+          </div>
+
+          <div class="neo-card bg-white panel-block">
+            <div class="card-header bg-purple text-white">
+              <span>GENERATED SECURITY ALERTS (SORTED: CRITICAL → LOW)</span>
+              <span id="alertsCountBadge" class="mono">0 ALERTS</span>
+            </div>
+            <div id="alertsList" class="alerts-grid">
+              <div class="empty-cell">Click "RUN DETECTION ENGINE" to evaluate requests against security rules.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= TAB 5: RISK SCORING & AUTO-LOCKOUT (OPTION 6) ================= -->
+        <section id="tab-risk" class="tab-panel">
+          <div id="mojoLockBanner" class="mojo-banner neo-card bg-red text-white hidden siren-pulse">
+            <img src="/assets/webp/06_module_locked_guest.webp" alt="Mojo Jojo Siren" class="mascot-3d mascot-banner" />
+            <div class="mojo-banner-text">
+              <div class="eyebrow mono" style="background:#FFD43B; color:#111;">AUTO-LOCKOUT ACTIVE // locked_users.txt UPDATED</div>
+              <h3>MOJO ALERT: HIGH-RISK USER(S) AUTOMATICALLY LOCKED!</h3>
+              <p id="mojoBannerDetail" class="mono"></p>
+            </div>
+            <button class="neo-btn bg-yellow" onclick="openMojoModal()">VIEW ALERT</button>
+          </div>
+
+          <div class="hero-banner neo-card bg-white">
+            <div class="hero-text">
+              <span class="eyebrow mono">OPTION 6 // RISK SCORING &amp; AUTO-LOCKOUT</span>
+              <h2>RISK LEADERBOARD (LOCK THRESHOLD = 10)</h2>
+              <p>Points per alert: <span class="badge-mini bg-green">LOW = 1</span> <span class="badge-mini bg-yellow">MEDIUM = 3</span> <span class="badge-mini bg-pink">HIGH = 5</span> <span class="badge-mini bg-red text-white">CRITICAL = 10</span>. Any user with score ≥ 10 is locked and saved to <code>locked_users.txt</code>.</p>
+              <div class="hero-actions">
+                <button class="neo-btn btn-lg bg-red text-white" onclick="runDetectionEngine(true)">⚡ RECALCULATE RISK &amp; LOCK</button>
+              </div>
+            </div>
+            <div class="hero-art">
+              <img src="/assets/webp/06_module_locked_guest.webp" alt="Mojo Jojo Risk" class="mascot-3d mascot-hero float-bob" />
+            </div>
+          </div>
+
+          <div class="neo-card bg-white panel-block">
+            <div class="card-header bg-red text-white">
+              <span>USER RISK PROGRESS BARS</span>
+              <span class="mono">LOCK_THRESHOLD = 10</span>
+            </div>
+            <div id="riskLeaderboard" class="risk-board">
+              <div class="empty-cell">Run Detection Engine to compute user risk scores.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= TAB 6: SEARCH & SORT LAB (OPTIONS 7 & 8) ================= -->
+        <section id="tab-searchsort" class="tab-panel">
+          <div class="hero-banner neo-card bg-cyan">
+            <div class="hero-text">
+              <span class="eyebrow mono">OPTIONS 7 &amp; 8 // HAND-WRITTEN C++ ALGORITHMS (R4)</span>
+              <h2>SEARCH &amp; SORT ALGORITHM LAB</h2>
+              <p>Every search and sort button below executes our <strong>hand-written C++ algorithms</strong> (zero <code>std::sort</code> / <code>std::binary_search</code>) and reports live comparison/step/swap metrics for viva demos.</p>
+            </div>
+            <div class="hero-art">
+              <img src="/assets/webp/05_module_detection_manager.webp" alt="Buttercup Search Lab" class="mascot-3d mascot-hero float-bob" />
+            </div>
+          </div>
+
+          <div class="two-col">
+            <div class="neo-card bg-white panel-block">
+              <div class="card-header bg-cyan">
+                <span>SEARCH LAB (OPTION 7)</span>
+                <span class="mono">Linear &amp; Binary Search</span>
+              </div>
+              <div class="card-pad">
+                <div class="algo-row">
+                  <label class="form-label">LINEAR SEARCH BY USER ID
+                    <div class="input-action">
+                      <input id="searchIdInput" type="number" class="neo-input mono" placeholder="e.g. 107" />
+                      <button class="neo-btn bg-pink" onclick="runSearch('id')">SEARCH ID</button>
+                    </div>
+                  </label>
+                </div>
+                <div class="algo-row">
+                  <label class="form-label">LINEAR SEARCH BY NAME
+                    <div class="input-action">
+                      <input id="searchNameInput" type="text" class="neo-input" placeholder="e.g. Blossom" />
+                      <button class="neo-btn bg-cyan" onclick="runSearch('name')">SEARCH NAME</button>
+                    </div>
+                  </label>
+                </div>
+                <div class="algo-row">
+                  <label class="form-label">BINARY SEARCH ON SORTED LOCKED LIST
+                    <div class="input-action">
+                      <input id="searchLockedInput" type="number" class="neo-input mono" placeholder="e.g. 107" />
+                      <button class="neo-btn bg-purple text-white" onclick="runSearch('locked')">BINARY CHECK</button>
+                    </div>
+                  </label>
+                </div>
+                <div id="searchResultBox" class="algo-output mono">
+                  &gt; Run any C++ search algorithm above to inspect results &amp; step count.
+                </div>
+              </div>
+            </div>
+
+            <div class="neo-card bg-white panel-block">
+              <div class="card-header bg-pink">
+                <span>SORT LAB (OPTION 8)</span>
+                <span class="mono">Hand-Written Bubble Sort</span>
+              </div>
+              <div class="card-pad">
+                <div class="form-label" style="margin-bottom:8px;">SORT USERS BY KEY:</div>
+                <div class="btn-wrap">
+                  <button class="neo-btn bg-white" onclick="runSortUsers('id')">ID (ASC)</button>
+                  <button class="neo-btn bg-cyan" onclick="runSortUsers('role')">ROLE</button>
+                  <button class="neo-btn bg-yellow" onclick="runSortUsers('failed')">FAILED COUNT (DESC)</button>
+                  <button class="neo-btn bg-red text-white" onclick="runSortUsers('risk')">RISK SCORE (DESC)</button>
+                </div>
+                <div class="form-label" style="margin:16px 0 8px;">SORT ALERTS (SEVERITY DESC → TIME ASC):</div>
+                <button class="neo-btn bg-purple text-white full-width" onclick="runSortAlerts()">⚡ SORT ALERTS IN C++</button>
+
+                <div id="sortMeta" class="algo-meta mono hidden"></div>
+                <div id="sortResultWrap" class="table-wrap" style="margin-top:12px;">
+                  <div class="empty-cell">Choose a sort button to run C++ Bubble Sort.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= TAB 7: 2D ACCESS HEATMAP (OPTION 9) ================= -->
+        <section id="tab-heatmap" class="tab-panel">
+          <div class="hero-banner neo-card bg-green">
+            <div class="hero-text">
+              <span class="eyebrow mono">OPTION 9 // 2D TEMPORAL ANALYTICS</span>
+              <h2>5 × 6 ACCESS HEATMAP</h2>
+              <p>Calculated in C++ using <code>block = (timeSeconds / 3600) / 4</code>. Cells marked with <strong>⚠</strong> indicate <strong>Off-Hours Sensitive Resource</strong> requests.</p>
+              <div class="hero-actions">
+                <button class="neo-btn btn-lg bg-white" onclick="loadHeatmap()">↻ REBUILD HEATMAP IN C++</button>
+              </div>
+            </div>
+            <div class="hero-art">
+              <img src="/assets/webp/05_module_detection_manager.webp" alt="Buttercup Heatmap" class="mascot-3d mascot-hero float-bob" />
+            </div>
+          </div>
+
+          <div class="neo-card bg-white panel-block">
+            <div class="card-header bg-cyan">
+              <span>RESOURCE × 4-HOUR TIME BLOCK INTENSITY GRID</span>
+              <span class="mono">int heatmap[5][6]</span>
+            </div>
+            <div class="table-wrap">
+              <table class="neo-table heatmap-table">
+                <thead>
+                  <tr>
+                    <th>RESOURCE</th>
+                    <th>00-03</th>
+                    <th>04-07</th>
+                    <th>08-11</th>
+                    <th>12-15</th>
+                    <th>16-19</th>
+                    <th>20-23</th>
+                  </tr>
+                </thead>
+                <tbody id="heatmapBody">
+                  <tr><td colspan="7" class="empty-cell">Click "REBUILD HEATMAP IN C++" to render the 2D grid.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="heatmap-legend mono">
+              <span>INTENSITY:</span>
+              <span class="heat-chip heat-0">0</span>
+              <span class="heat-chip heat-1">1 (CYAN)</span>
+              <span class="heat-chip heat-2">2 (YELLOW)</span>
+              <span class="heat-chip heat-3">3 (ORANGE)</span>
+              <span class="heat-chip heat-4">4+ (RED)</span>
+              <span class="heat-chip heat-off">⚠ OFF-HOURS SENSITIVE</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= TAB 8: SECURITY REPORT (OPTION 10) ================= -->
+        <section id="tab-report" class="tab-panel">
+          <div class="hero-banner neo-card bg-pink">
+            <div class="hero-text">
+              <span class="eyebrow mono">OPTION 10 // OFFICIAL AUDIT EXPORT</span>
+              <h2>SECURITY REPORT EXPORTER</h2>
+              <p>Triggers C++ <code>writeSecurityReport()</code> to write all 6 sections (Summary, Users, Sorted Alerts, Risk Table, Locked Users, Heatmap) into <code>security_report.txt</code>.</p>
+              <div class="hero-actions">
+                <button class="neo-btn btn-lg bg-green" onclick="exportReport()">📄 EXPORT SECURITY REPORT</button>
+                <button class="neo-btn btn-lg bg-yellow" onclick="openReportFile()">📂 OPEN .TXT FILE</button>
+              </div>
+            </div>
+            <div class="hero-art">
+              <img src="/assets/webp/03_module_info_data.webp" alt="Bubbles Report Exporter" class="mascot-3d mascot-hero float-bob" />
+            </div>
+          </div>
+
+          <div class="neo-card bg-white panel-block">
+            <div class="card-header bg-yellow">
+              <span>IN-APP FORMATTED PREVIEW (security_report.txt)</span>
+              <span id="reportPathLabel" class="mono">Not exported yet</span>
+            </div>
+            <pre id="reportPreview" class="report-pre mono">Click "EXPORT SECURITY REPORT" to generate and preview security_report.txt from the C++ engine.</pre>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+</body>
+</html>
