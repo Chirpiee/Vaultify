@@ -1,0 +1,54 @@
+====================================================================
+               VAULTIFY - OFFICIAL SECURITY REPORT
+====================================================================
+
+1. SUMMARY COUNTS
+--------------------------------------------------------------------
+Total Users       : 8
+Total Requests    : 14
+Total Alerts      : 4
+Locked Users      : 1
+
+2. USER TABLE
+--------------------------------------------------------------------
+ID      NAME                  ROLE        FAILED    RISK    LOCKED
+101     Blossom               ADMIN       0         0       ACTIVE
+102     Buttercup             MANAGER     0         0       ACTIVE
+103     Bubbles               EMPLOYEE    3         5       ACTIVE
+104     Professor_Utonium     ADMIN       0         0       ACTIVE
+105     Mayor_Townsville      MANAGER     0         0       ACTIVE
+106     Sara_Bellum           EMPLOYEE    0         0       ACTIVE
+107     Mojo_Jojo             GUEST       4         20      LOCKED
+108     Fuzzy_Lumpkins        GUEST       1         0       ACTIVE
+
+3. SORTED ALERTS (CRITICAL -> LOW, THEN TIME ASC)
+--------------------------------------------------------------------
+SEVERITY  TIME      RULE                USER    REASON
+CRITICAL  02:10:00  OFF_HOURS           107     Sensitive resource FINANCIAL_REPORTS requested at 02:10:00
+HIGH      02:10:50  REPEATED_DENIALS    107     3 denials within 120s window
+HIGH      02:10:50  PRIVILEGE_PROBING   107     Denied on 3 distinct resources within 180s
+HIGH      09:16:40  REPEATED_DENIALS    103     3 denials within 120s window
+
+4. RISK TABLE (LOCK THRESHOLD = 10)
+--------------------------------------------------------------------
+101     Blossom               Score: 0   [OK]
+102     Buttercup             Score: 0   [OK]
+103     Bubbles               Score: 5   [OK]
+104     Professor_Utonium     Score: 0   [OK]
+105     Mayor_Townsville      Score: 0   [OK]
+106     Sara_Bellum           Score: 0   [OK]
+107     Mojo_Jojo             Score: 20  [AUTO-LOCKED]
+108     Fuzzy_Lumpkins        Score: 0   [OK]
+
+5. LOCKED USERS (ASCENDING ID ORDER)
+--------------------------------------------------------------------
+User ID: 107
+
+6. ACCESS HEATMAP (5 RESOURCES x 6 FOUR-HOUR BLOCKS)
+--------------------------------------------------------------------
+RESOURCE                00-03  04-07  08-11  12-15  16-19  20-23
+PUBLIC_NOTICES              0      0      1      0      1      0
+GENERAL_DOCS                1      0      1      0      0      0
+EMPLOYEE_RECORDS            1      0      0      1      0      0
+FINANCIAL_REPORTS           1      0      4      0      0      0
+SYSTEM_SETTINGS             1      0      1      0      0      1
