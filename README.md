@@ -61,9 +61,10 @@ This creates `vaultify_backend.dll` with static C/C++ runtime linkage (no extern
 
 ## 3. Running the Raylib GUI Frontend
 
-1. Create/activate the Python virtual environment and install dependencies:
+1. Create a Python virtual environment and install dependencies from `requirements.txt`:
    ```powershell
-   .\venv\Scripts\pip.exe install pillow raylib
+   python -m venv venv
+   .\venv\Scripts\pip.exe install -r requirements.txt
    ```
 2. Build `vaultify_backend.dll` using the `g++` command in Section 2 (Option A).
 3. Launch the GUI:
