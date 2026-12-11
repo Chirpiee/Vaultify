@@ -272,11 +272,45 @@ class VaultifySystem:
                     return (None, f"Wrong password ({u.failed_attempts}/3 attempts)")
         return (None, "User not found")
 
+    @staticmethod
+    def _is_safe_field(text: str, max_len: int = 30) -> bool:
+        """Prevents CSV injection, control characters, and over-length fields."""
+        if not text or len(text) > max_len:
+            return False
+        if "," in text:
+            return False
+        for ch in text:
+            code = ord(ch)
+            if code < 32 or code == 127:
+                return False
+        return True
+
+    def generate_next_user_id(self) -> str:
+        """Auto-generates the next unique User ID in 'U###' format (e.g. U011)."""
+        max_num = 0
+        existing_ids = set()
+        for u in self.users:
+            existing_ids.add(u.user_id.strip().upper())
+            num = _parse_numeric_id(u.user_id, 0)
+            if num > max_num:
+                max_num = num
+        candidate_num = max_num + 1
+        while f"U{candidate_num:03d}" in existing_ids:
+            candidate_num += 1
+        return f"U{candidate_num:03d}"
+
     def register_user(self, uid: str, username: str, password: str, role: Role) -> tuple[bool, str]:
-        """Registers a new user after checking unique ID and valid inputs."""
-        uid, username = uid.strip(), username.strip()
-        if not uid or not username or not password:
+        """Registers a new user with auto-ID support, CSV-safe validation, and unique checks."""
+        uid = uid.strip() if uid else ""
+        if not uid:
+            uid = self.generate_next_user_id()
+        username = username.strip()
+        if not username or not password:
             return (False, "All fields are required.")
+        if not self._is_safe_field(uid, 16) or not self._is_safe_field(username, 30):
+            return (False, "Invalid characters (commas/control chars not allowed) or name too long.")
+        if not self._is_safe_field(password, 50):
+            return (False, "Invalid password characters.")
         for u in self.users:
             if u.user_id.lower() == uid.lower():
                 return (False, f"ID '{uid}' already exists.")
@@ -285,16 +319,53 @@ class VaultifySystem:
         new_user = User(uid, username, caesar_encrypt(password), role, 0)
         self.users.append(new_user)
         self.save_users()
-        return (True, f"Registered {username} ({role.name})!")
+        return (True, f"Registered {uid} - {username} ({role.name})!")
 
-    def change_role(self, user_idx: int, new_role: Role) -> bool:
-        """R8: Safely updates a user's role with bounds check."""
-        if 0 <= user_idx < len(self.users):
-            self.users[user_idx].role = new_role
-            self.recalculate_denied_per_role()
-            self.save_users()
-            return True
-        return False
+    def edit_user(
+        self,
+        user_idx: int,
+        new_username: str,
+        new_role: Role,
+        actor: User | None = None,
+    ) -> tuple[bool, str]:
+        """R8 & RBAC: Edits a user's name and role with strict Admin self-role & lockout protection."""
+        if actor is not None and actor.role != Role.ADMIN:
+            return (False, "Access denied: Only ADMIN can edit users.")
+        if not (0 <= user_idx < len(self.users)):
+            return (False, "Selected user not found.")
+
+        target = self.users[user_idx]
+        clean_name = new_username.strip()
+        if not self._is_safe_field(clean_name, 30):
+            return (False, "Invalid username (1-30 chars, no commas or control characters).")
+
+        # Check duplicate username against other users
+        for idx, u in enumerate(self.users):
+            if idx != user_idx and u.username.lower() == clean_name.lower():
+                return (False, f"Username '{clean_name}' is already taken.")
+
+        # Security policy: Admin cannot change their own role
+        if actor is not None and target.user_id.lower() == actor.user_id.lower() and new_role != target.role:
+            return (False, "Security policy: Admin cannot change their own role.")
+
+        # Security policy: Never demote the last remaining Admin
+        if target.role == Role.ADMIN and new_role != Role.ADMIN:
+            admin_count = sum(1 for u in self.users if u.role == Role.ADMIN)
+            if admin_count <= 1:
+                return (False, "Security policy: Cannot demote the last remaining Admin.")
+
+        target.username = clean_name
+        target.role = new_role
+        self.recalculate_denied_per_role()
+        self.save_users()
+        return (True, f"Updated {target.user_id} ({target.username}) - {target.role.name}.")
+
+    def change_role(self, user_idx: int, new_role: Role, actor: User | None = None) -> bool:
+        """R8 & RBAC: Safely updates a user's role with bounds, self-role, and last-Admin checks."""
+        if not (0 <= user_idx < len(self.users)):
+            return False
+        ok, _msg = self.edit_user(user_idx, self.users[user_idx].username, new_role, actor=actor)
+        return ok
 
     def check_access(self, user_idx: int, res_idx: int) -> tuple[bool, str]:
         """Checks 2-D permission matrix, logs history, and updates failed attempts."""

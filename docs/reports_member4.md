@@ -64,8 +64,9 @@ Implemented without `std::sort` or any library sort:
   - `vaultify_sort_alerts_order`
   - `vaultify_write_security_report`
 - Wired `backend.py` via Python's built-in `ctypes` with strict `argtypes`/`restype` declarations and safe UTF-8 buffer lifetime management (`linear_search`, `insertion_sort`, `binary_search_by_id`, `get_sorted_flagged_users`, `export_security_report`, `get_security_report_preview_lines`).
-- Wired all Member 4 controls in `main.py`:
-  - **Users Tab:** Search bar (`linear_search`), **Binary Search ID** button (`binary_search_by_id`), and **Role / Failed Attempts / ID / Risk** sort buttons (`insertion_sort`).
+- Wired all Member 4 controls & UX upgrades in `main.py`:
+  - **Post-Login Character Fight Animation (`FIGHT_INTRO`):** Animated Powerpuff Girls vs. Mojo Jojo energy-beam clash with speed lines, sparks, shockwave, screen shake, victory pose, and `SKIP >>` / `Space` / `Enter` support.
+  - **Users Tab:** Live-updating search bar (removed redundant Search & Refresh buttons), **Binary Search ID** button (`binary_search_by_id`), active-highlighted **Role / Failed Attempts / ID / Risk** sort buttons filled with their respective border colors, **Auto-ID (`U###`)** user registration (`generate_next_user_id`), and an inline **Edit User** panel showing all 4 roles with Admin self-role-change lock.
   - **Alerts Tab:** Flagged accounts sorted by **C++ `sortAlerts`** (`CRITICAL` → `HIGH` → `MEDIUM`) with severity badges.
   - **Reports Tab:** **Generate Security Report** (`writeSecurityReport`) + scrollable preview of the real 6-section C++ report (`data/security_report.txt`, including Risk Table, Locked Users, and Access Heatmap).
 
@@ -112,13 +113,15 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wpedantic -Wconversion -Wsign-conversi
 | `displayHeatmap` | Rejects `<= 0` dimensions, clamps `numRows`/`numCols` to `NUM_RESOURCES` × `NUM_TIME_BLOCKS` | PASS |
 | `writeSecurityReport` | Rejects empty, `> 260`-char, control-char, and path-traversal (`..`) filenames; verifies `is_open()` and `!fail()` | PASS |
 | `vaultify_*` (6 FFI endpoints, incl. `vaultify_sort_alerts_order`) | Validates all pointers (`nullptr`), caps counts (`<= 10000`), bounds C-string reads (`boundedString`), sanitizes role/severity enums and alert timestamps, guards heatmap `r * numCols + c` against overflow, wraps every endpoint in `try { ... } catch (...)` so no C++ exception crosses the C ABI | PASS |
-| `backend.py` & `main.py` (`ctypes` + GUI) | Explicit `argtypes`/`restype`, retains encoded `bytes` buffers during FFI calls (no dangling `c_char_p`), zero `eval`/`exec`/`subprocess`/`os.system`, graceful fallback if DLL missing | PASS |
+| `backend.py` (`register_user`, `edit_user`, `change_role`, `generate_next_user_id`) | Enforces ADMIN-only user edits, blocks Admin self-role modification, blocks demotion of the last remaining Admin (lockout prevention), enforces unique `U###` auto-IDs, and rejects commas/newlines/control chars/`> 30`-char fields (CSV injection defense) | PASS |
+| `backend.py` & `main.py` (`ctypes` + GUI) | Explicit `argtypes`/`restype`, retains encoded `bytes` buffers during FFI calls (no dangling `c_char_p`), zero `eval`/`exec`/`subprocess`/`os.system`, UI disables self-role buttons for Admin in addition to backend enforcement, graceful fallback if DLL missing | PASS |
 
 ### 4.3 Hardening Fixes Applied During This Audit
 1. **Path Traversal & Length Protection (`src/reports.cpp`):** Added rejection of `..` path traversal sequences and paths longer than `MAX_REPORT_PATH_LENGTH` (`260`) inside `isSafeReportFilename`.
 2. **Bounded C-String Ingestion (`src/gui_bridge.cpp`):** Added `boundedString(raw, maxLen)` to cap string copies from untrusted FFI pointers (`cUsers[i].name`, `targetName`, `filename`) so malformed/unterminated C strings cannot trigger unbounded heap allocations.
 3. **FFI Dimension Overflow Protection (`src/gui_bridge.cpp`):** Added `numRows <= MAX_BRIDGE_ITEMS && numCols <= MAX_BRIDGE_ITEMS` and `std::size_t` arithmetic before indexing `heatmapFlat`.
 4. **Vector Size Cast Protection (`src/search_sort.cpp`):** Added `lockedIds.size() > std::numeric_limits<int>::max()` check in `binarySearchLockedId`.
+5. **RBAC & CSV-Injection Protection (`backend.py` & `main.py`):** Added `_is_safe_field` (rejects commas, newlines, control chars, and over-length strings), `generate_next_user_id` (collision-free `U###` IDs), and `edit_user` RBAC enforcement blocking non-Admin edits, Admin self-role changes, and demoting the last remaining Admin (enforced both in the UI and backend).
 
 ### 4.4 Security Advisory (Pre-Existing Simulation Code)
 - `backend.py` uses a Caesar cipher (`caesar_encrypt` / `caesar_decrypt`) for fictional demo accounts in `data/users.txt`. This is intentionally part of the course simulation and **must not** be used for real credentials or production deployments.
@@ -132,4 +135,4 @@ All automated tests passed after final hardening:
 - **Phase 3 Sort Tests:** Empty, single element, already sorted, reversed, duplicates, all 4 `UserSortKey` modes, out-of-range enum fallback, mixed alert severities & timestamps.
 - **Phase 4 Report & Display Tests:** Empty data, out-of-bounds heatmap clamping, full 6-section report verification, zero-alert report, empty/control-char/path-traversal (`../evil.txt`)/unwritable filename rejection.
 - **Phase 6 End-to-End Python ↔ C++ DLL & GUI Wiring Tests:** Verified `vaultify_backend.dll` loads in Python 3.15 (`cpp_backend_loaded == True`), executes linear search, insertion sort (`id`/`role`/`failed`/`risk`), binary search, `sortAlerts` (`CRITICAL` before `HIGH`), and 6-section report export + preview via `ctypes`, and passes `py_compile` on both `main.py` and `backend.py`.
-- **Re-Audit Security Negative Tests (Post-Wiring):** Verified all 6 FFI endpoints reject `nullptr`, negative counts (`-1`, `-3`), over-limit counts (`20000 > MAX_BRIDGE_ITEMS`), empty/over-length (`300 > 260`) filenames, and path traversal (`../evil.txt` → `Error: Invalid report filename.`), with **0** compiler warnings and **0** unsafe API matches across C++ and Python.
+- **Re-Audit Security Negative Tests (Post-Wiring & RBAC):** Verified all 6 FFI endpoints reject `nullptr`, negative counts (`-1`, `-3`), over-limit counts (`20000 > MAX_BRIDGE_ITEMS`), empty/over-length (`300 > 260`) filenames, and path traversal (`../evil.txt` → `Error: Invalid report filename.`); verified `generate_next_user_id` collision-free increments, CSV-injection rejection (commas, newlines, >30 chars), non-Admin edit rejection, Admin self-role-change rejection, and last-Admin demotion rejection, with **0** compiler warnings and **0** unsafe API matches across C++ and Python.
