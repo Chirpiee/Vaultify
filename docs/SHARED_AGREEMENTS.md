@@ -138,8 +138,6 @@ Use `#include "../include/vaultify.h"` in each `.cpp` file so it builds in GCC a
 
 - Allowed: standard library, `vector`, `string`, `fstream`, `iostream`, `iomanip`.
 - Not allowed: classes and objects, sockets, `system()`, external libraries, real credentials, real personal data, real IP addresses, library sort or search functions.
-- AI may explain a concept or an error message. AI must not write project code. Record any use in `docs/ai_use.md`.
-- Every member must explain their own code line by line in the individual viva.
 - Style: `camelCase` functions and variables, `UPPER_CASE` constants, a comment above every function (purpose, inputs, result), all variables initialised, every array index and vector access checked.
 
 ## 9. Git workflow
