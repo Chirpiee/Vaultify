@@ -54,15 +54,20 @@ Implemented without `std::sort` or any library sort:
 - Fetched `origin` and merged `origin/main` (containing Member 2's PR `#5` shared types & constants) into `Member4` (`2091dec`), resolving `include/vaultify.h` while preserving Member 2's `// ===== MEMBER 2 TYPES =====` section verbatim.
 - Verified clean compilation of `search_sort.cpp`, `reports.cpp`, `users.cpp`, and `permissions.cpp`.
 
-### Phase 6: C++ ↔ Raylib GUI Integration (`src/gui_bridge.cpp` & `backend.py`)
+### Phase 6: C++ ↔ Raylib GUI Integration (`src/gui_bridge.cpp`, `backend.py` & `main.py`)
 - Built a thin, hardened C-ABI bridge (`src/gui_bridge.cpp`) compiled into `vaultify_backend.dll` with static C/C++ runtime linkage (`-shared -static`).
-- Exported 5 `extern "C"` endpoints delegating directly to Member 4's C++ implementations:
+- Exported **6 `extern "C"` endpoints** delegating directly to Member 4's C++ implementations:
   - `vaultify_linear_search_user_by_id`
   - `vaultify_linear_search_users_by_name`
   - `vaultify_binary_search_locked_id`
   - `vaultify_sort_users_order`
+  - `vaultify_sort_alerts_order`
   - `vaultify_write_security_report`
-- Wired `backend.py` via Python's built-in `ctypes` with strict `argtypes`/`restype` declarations and safe UTF-8 buffer lifetime management so `main.py` executes search, sort, binary search, and security report export through the C++ backend.
+- Wired `backend.py` via Python's built-in `ctypes` with strict `argtypes`/`restype` declarations and safe UTF-8 buffer lifetime management (`linear_search`, `insertion_sort`, `binary_search_by_id`, `get_sorted_flagged_users`, `export_security_report`, `get_security_report_preview_lines`).
+- Wired all Member 4 controls in `main.py`:
+  - **Users Tab:** Search bar (`linear_search`), **Binary Search ID** button (`binary_search_by_id`), and **Role / Failed Attempts / ID / Risk** sort buttons (`insertion_sort`).
+  - **Alerts Tab:** Flagged accounts sorted by **C++ `sortAlerts`** (`CRITICAL` → `HIGH` → `MEDIUM`) with severity badges.
+  - **Reports Tab:** **Generate Security Report** (`writeSecurityReport`) + scrollable preview of the real 6-section C++ report (`data/security_report.txt`, including Risk Table, Locked Users, and Access Heatmap).
 
 ### Phase 7: Documentation & Remote Push (`README.md`)
 - Wrote `README.md` with folder structure, GCC & Visual Studio build instructions, `vaultify_backend.dll` compilation, Python Raylib GUI setup, file formats, and feature/module guide (`62c911f`).
@@ -106,8 +111,8 @@ g++ -std=c++17 -O2 -Wall -Wextra -Werror -Wpedantic -Wconversion -Wsign-conversi
 | `sortUsers` / `sortAlerts` | `size() <= 1` guard, `j > 0` guard prevents `j - 1` underflow, default fallback on invalid enum cast | PASS |
 | `displayHeatmap` | Rejects `<= 0` dimensions, clamps `numRows`/`numCols` to `NUM_RESOURCES` × `NUM_TIME_BLOCKS` | PASS |
 | `writeSecurityReport` | Rejects empty, `> 260`-char, control-char, and path-traversal (`..`) filenames; verifies `is_open()` and `!fail()` | PASS |
-| `vaultify_*` (5 FFI endpoints) | Validates all pointers (`nullptr`), caps counts (`<= 10000`), bounds C-string reads (`boundedString`), guards heatmap `r * numCols + c` against overflow, wraps every endpoint in `try { ... } catch (...)` so no C++ exception crosses the C ABI | PASS |
-| `backend.py` (`ctypes` bridge) | Explicit `argtypes`/`restype`, retains encoded `bytes` buffers during FFI calls (no dangling `c_char_p`), graceful fallback if DLL missing | PASS |
+| `vaultify_*` (6 FFI endpoints, incl. `vaultify_sort_alerts_order`) | Validates all pointers (`nullptr`), caps counts (`<= 10000`), bounds C-string reads (`boundedString`), sanitizes role/severity enums and alert timestamps, guards heatmap `r * numCols + c` against overflow, wraps every endpoint in `try { ... } catch (...)` so no C++ exception crosses the C ABI | PASS |
+| `backend.py` & `main.py` (`ctypes` + GUI) | Explicit `argtypes`/`restype`, retains encoded `bytes` buffers during FFI calls (no dangling `c_char_p`), zero `eval`/`exec`/`subprocess`/`os.system`, graceful fallback if DLL missing | PASS |
 
 ### 4.3 Hardening Fixes Applied During This Audit
 1. **Path Traversal & Length Protection (`src/reports.cpp`):** Added rejection of `..` path traversal sequences and paths longer than `MAX_REPORT_PATH_LENGTH` (`260`) inside `isSafeReportFilename`.
@@ -126,4 +131,5 @@ All automated tests passed after final hardening:
 - **Phase 2 Search Tests:** Empty lists, single element, first/middle/last/missing/negative IDs, duplicate names, case-insensitivity, whitespace trimming, over-length queries, binary search below-min & above-max.
 - **Phase 3 Sort Tests:** Empty, single element, already sorted, reversed, duplicates, all 4 `UserSortKey` modes, out-of-range enum fallback, mixed alert severities & timestamps.
 - **Phase 4 Report & Display Tests:** Empty data, out-of-bounds heatmap clamping, full 6-section report verification, zero-alert report, empty/control-char/path-traversal (`../evil.txt`)/unwritable filename rejection.
-- **Phase 6 End-to-End Python ↔ C++ DLL Tests:** Verified `vaultify_backend.dll` loads in Python 3.15 (`cpp_backend_loaded == True`), executes linear search, insertion sort, binary search, and 6-section report export via `ctypes`, and passes `main.py` syntax compilation.
+- **Phase 6 End-to-End Python ↔ C++ DLL & GUI Wiring Tests:** Verified `vaultify_backend.dll` loads in Python 3.15 (`cpp_backend_loaded == True`), executes linear search, insertion sort (`id`/`role`/`failed`/`risk`), binary search, `sortAlerts` (`CRITICAL` before `HIGH`), and 6-section report export + preview via `ctypes`, and passes `py_compile` on both `main.py` and `backend.py`.
+- **Re-Audit Security Negative Tests (Post-Wiring):** Verified all 6 FFI endpoints reject `nullptr`, negative counts (`-1`, `-3`), over-limit counts (`20000 > MAX_BRIDGE_ITEMS`), empty/over-length (`300 > 260`) filenames, and path traversal (`../evil.txt` → `Error: Invalid report filename.`), with **0** compiler warnings and **0** unsafe API matches across C++ and Python.
