@@ -350,4 +350,124 @@ VAULTIFY_API int vaultify_write_security_report(
     }
 }
 
+// Purpose: C-ABI wrapper calling Member 2's checkAccess function.
+// Inputs: matrixFlat (int array of NUM_ROLES x NUM_RESOURCES), roleVal (int), resourceVal (int), outReason (char* buffer), reasonCapacity (int).
+// Result: 1 if GRANTED, 0 if DENIED, -1 on error.
+VAULTIFY_API int vaultify_check_access(
+    const int* matrixFlat,
+    int roleVal,
+    int resourceVal,
+    char* outReason,
+    int reasonCapacity
+) {
+    try {
+        if (matrixFlat == nullptr || outReason == nullptr || reasonCapacity <= 0) {
+            return -1;
+        }
+        Role role = sanitizeRole(roleVal);
+        if (resourceVal < 0 || resourceVal >= NUM_RESOURCES) {
+            if (outReason && reasonCapacity > 0) {
+                snprintf(outReason, static_cast<std::size_t>(reasonCapacity), "Invalid resource index");
+            }
+            return 0; // DENIED
+        }
+        Resource resource = static_cast<Resource>(resourceVal);
+
+        int matrix[NUM_ROLES][NUM_RESOURCES] = {};
+        for (int r = 0; r < NUM_ROLES; ++r) {
+            for (int c = 0; c < NUM_RESOURCES; ++c) {
+                matrix[r][c] = matrixFlat[r * NUM_RESOURCES + c];
+            }
+        }
+
+        std::string reason;
+        Decision dec = checkAccess(matrix, role, resource, reason);
+
+        if (outReason && reasonCapacity > 0) {
+            std::string safeReason = reason.substr(0, static_cast<std::size_t>(reasonCapacity - 1));
+            snprintf(outReason, static_cast<std::size_t>(reasonCapacity), "%s", safeReason.c_str());
+        }
+
+        return (dec == GRANTED) ? 1 : 0;
+    } catch (...) {
+        return -1;
+    }
+}
+
+// Purpose: C-ABI wrapper calling Member 2's textToRole.
+// Inputs: text (const char*), outRole (int*).
+// Result: 1 if valid and converted, 0 otherwise.
+VAULTIFY_API int vaultify_text_to_role(const char* text, int* outRole) {
+    try {
+        if (text == nullptr || outRole == nullptr) {
+            return 0;
+        }
+        Role r;
+        if (textToRole(std::string(text), r)) {
+            *outRole = static_cast<int>(r);
+            return 1;
+        }
+        return 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
+// Purpose: C-ABI wrapper calling Member 2's roleToText.
+// Inputs: roleVal (int), outBuffer (char*), capacity (int).
+// Result: 1 on success, 0 on error.
+VAULTIFY_API int vaultify_role_to_text(int roleVal, char* outBuffer, int capacity) {
+    try {
+        if (outBuffer == nullptr || capacity <= 0) {
+            return 0;
+        }
+        Role r = sanitizeRole(roleVal);
+        std::string s = roleToText(r);
+        snprintf(outBuffer, static_cast<std::size_t>(capacity), "%s", s.c_str());
+        return 1;
+    } catch (...) {
+        return 0;
+    }
+}
+
+// Purpose: C-ABI wrapper calling Member 2's textToResource.
+// Inputs: text (const char*), outResource (int*).
+// Result: 1 if valid and converted, 0 otherwise.
+VAULTIFY_API int vaultify_text_to_resource(const char* text, int* outResource) {
+    try {
+        if (text == nullptr || outResource == nullptr) {
+            return 0;
+        }
+        Resource res;
+        if (textToResource(std::string(text), res)) {
+            *outResource = static_cast<int>(res);
+            return 1;
+        }
+        return 0;
+    } catch (...) {
+        return 0;
+    }
+}
+
+// Purpose: C-ABI wrapper calling Member 2's resourceToText.
+// Inputs: resourceVal (int), outBuffer (char*), capacity (int).
+// Result: 1 on success, 0 on error.
+VAULTIFY_API int vaultify_resource_to_text(int resourceVal, char* outBuffer, int capacity) {
+    try {
+        if (outBuffer == nullptr || capacity <= 0) {
+            return 0;
+        }
+        if (resourceVal < 0 || resourceVal >= NUM_RESOURCES) {
+            snprintf(outBuffer, static_cast<std::size_t>(capacity), "UNKNOWN");
+            return 0;
+        }
+        Resource res = static_cast<Resource>(resourceVal);
+        std::string s = resourceToText(res);
+        snprintf(outBuffer, static_cast<std::size_t>(capacity), "%s", s.c_str());
+        return 1;
+    } catch (...) {
+        return 0;
+    }
+}
+
 }  // extern "C"
