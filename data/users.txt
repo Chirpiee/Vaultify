@@ -8,3 +8,4 @@ U004,mojo,hyLo456,GUEST,6
 U006,mayor,slfnoh456,GUEST,6
 U008,him,fkdrv456,GUEST,7
 U010,princess,prqhb456,GUEST,5
+U999,TestUser,sdvv,EMPLOYEE,0

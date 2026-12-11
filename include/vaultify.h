@@ -61,6 +61,56 @@ struct Rule {
 
 // ===== MEMBER 2 PROTOTYPES =====
 
+// Purpose: Convert text to a Role enum.
+// Inputs: text (const std::string&), outRole (Role&).
+// Result: true if valid role text, false otherwise.
+bool textToRole(const std::string& text, Role& outRole);
+
+// Purpose: Convert text to a Resource enum.
+// Inputs: text (const std::string&), outResource (Resource&).
+// Result: true if valid resource text, false otherwise.
+bool textToResource(const std::string& text, Resource& outResource);
+
+// Purpose: Convert a Role enum to its string representation.
+// Inputs: role (Role).
+// Result: std::string name of the role.
+std::string roleToText(Role role);
+
+// Purpose: Convert a Resource enum to its string representation.
+// Inputs: resource (Resource).
+// Result: std::string name of the resource.
+std::string resourceToText(Resource resource);
+
+// Purpose: Look up permission matrix and decide access, with a reason string.
+// Inputs: matrix (const int[][NUM_RESOURCES]), role (Role), resource (Resource), reason (std::string&).
+// Result: Decision (GRANTED or DENIED).
+Decision checkAccess(const int matrix[][NUM_RESOURCES], Role role, Resource resource, std::string& reason);
+
+// Purpose: Find a user pointer by ID in the users vector.
+// Inputs: users (std::vector<User>&), id (int).
+// Result: User* pointer to matching user, or nullptr if not found.
+User* getUserPointer(std::vector<User>& users, int id);
+
+// Purpose: Option 2 handler - Register a new user with duplicate ID check.
+// Inputs: users (std::vector<User>&).
+// Result: none.
+void registerUser(std::vector<User>& users);
+
+// Purpose: Option 3 handler - Change user role using a pointer.
+// Inputs: users (std::vector<User>&).
+// Result: none.
+void changeUserRole(std::vector<User>& users);
+
+// Purpose: Option 4 handler - Manual access check, record request, update failed count.
+// Inputs: users (std::vector<User>&), matrix (const int[][NUM_RESOURCES]), requests (std::vector<AccessRequest>&).
+// Result: none.
+void handleCheckAccess(std::vector<User>& users, const int matrix[][NUM_RESOURCES], std::vector<AccessRequest>& requests);
+
+// Purpose: Write access requests and decisions to access_history.txt.
+// Inputs: filename (const std::string&), requests (const std::vector<AccessRequest>&).
+// Result: true if written successfully, false on error.
+bool saveAccessHistory(const std::string& filename, const std::vector<AccessRequest>& requests);
+
 // ===== MEMBER 3 PROTOTYPES =====
 
 // ===== MEMBER 4 PROTOTYPES =====
