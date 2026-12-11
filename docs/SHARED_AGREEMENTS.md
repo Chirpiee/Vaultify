@@ -3,28 +3,24 @@
 
 **Project:** Vaultify, Access Control and Permission Management Simulator
 **Course:** Programming Fundamentals CS-111, Air University, Islamabad
-**Language:** C++ (standard library only), console program
+**Architecture:** Python GUI Frontend (`main.py`, `backend.py`) + C++ Standard Library Procedural Backend (`include/`, `src/`)
 **Branches:** `Member1`, `Member2`, `Member3`, `Member4`
 
-Every member document refers to this file. If something here must change, the whole group agrees first and this file is updated in `main`.
+## 1. Interface Actions (Fixed Action IDs 1–11)
 
----
-
-## 1. Menu (fixed numbering)
-
-| # | Option | Owner |
-|---|--------|-------|
-| 1 | Load data (users, permissions, requests, rules) | Member 1 (loaders), Member 4 (handler) |
+| # | GUI Action / View | Owner |
+|---|-------------------|-------|
+| 1 | Load data (`users.txt`, `permissions.txt`, `requests.txt`, `rules.txt`) | Member 1 (loaders), Member 4 (wiring) |
 | 2 | Register user | Member 2 |
 | 3 | Change user role | Member 2 |
 | 4 | Check access (manual request) | Member 2 |
 | 5 | Process requests and detect suspicious behaviour | Member 3 |
 | 6 | Risk scores and locked users | Member 3 |
-| 7 | Search | Member 4 |
+| 7 | Search (ID, name, locked status) | Member 4 |
 | 8 | Sort users | Member 4 |
-| 9 | Access heatmap | Member 3 (calculation), Member 4 (display) |
-| 10 | Export security report | Member 4 |
-| 11 | Exit | Member 4 |
+| 9 | Access heatmap | Member 3 (calculation), Member 4 (rendering) |
+| 10 | Export security report (`security_report.txt`) | Member 4 |
+| 11 | Exit application | Member 4 |
 
 ## 2. Enums, structs and constants
 
@@ -110,19 +106,16 @@ Each rule raises at most one alert per user. Requests are processed in file orde
 
 Each alert adds points to its user: LOW 1, MEDIUM 3, HIGH 5, CRITICAL 10. A user at or above `LOCK_THRESHOLD` is locked.
 
-## 6. Folder structure
-
-```
+## 6. Folder Structure
 Vaultify/
-├── include/   vaultify.h
-├── src/       main.cpp, validation.cpp, files.cpp, users.cpp, permissions.cpp,
-│              detection.cpp, analysis.cpp, search_sort.cpp, reports.cpp
-├── data/      users.txt, permissions.txt, requests.txt, rules.txt (sample files)
-└── docs/      requirements, design notes, expected results
-```
-
-Compile check from the repository root: `g++ src/*.cpp -o vaultify`
-Use `#include "../include/vaultify.h"` in each `.cpp` file so it builds in GCC and Visual Studio without flags.
+├── main.py            GUI entry point and screens (pyray / Pillow)
+├── backend.py         GUI-to-C++ state bridge and validation adapter
+├── assets/            GUI fonts, icons, and visual assets
+├── include/
+│   └── vaultify.h     shared C++ types, constants, prototypes
+├── src/               C++ procedural backend modules (Members 1–4)
+├── data/              users.txt, permissions.txt, requests.txt, rules.txt
+└── docs/              requirements, architecture, expected results
 
 ## 7. Shared header rules
 
