@@ -1,6 +1,7 @@
 #include "../include/vaultify.h"
 
 #include <cstddef>
+#include <limits>
 
 namespace {
 
@@ -141,7 +142,8 @@ std::vector<int> linearSearchUsersByName(const std::vector<User>& users, const s
 // Inputs: lockedIds (const sorted ascending vector of int IDs), targetId (int user ID to find).
 // Result: Index of targetId in lockedIds, or -1 if not found.
 int binarySearchLockedId(const std::vector<int>& lockedIds, int targetId) {
-    if (lockedIds.empty()) {
+    if (lockedIds.empty() ||
+        lockedIds.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         return NOT_FOUND_INDEX;
     }
 

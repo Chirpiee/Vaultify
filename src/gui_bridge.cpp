@@ -14,6 +14,21 @@ namespace {
 
 const int MAX_BRIDGE_ITEMS = 10000;
 const int BRIDGE_ERROR = -1;
+const std::size_t MAX_BRIDGE_PATH_LENGTH = 260;
+
+// Purpose: Safely copy a null-terminated C string up to a maximum byte limit.
+// Inputs: raw (const char*), maxLen (std::size_t upper bound).
+// Result: Bounded std::string (empty if raw is nullptr).
+std::string boundedString(const char* raw, std::size_t maxLen) {
+    if (raw == nullptr) {
+        return std::string("");
+    }
+    std::size_t len = 0;
+    while (len < maxLen && raw[len] != '\0') {
+        ++len;
+    }
+    return std::string(raw, len);
+}
 
 struct CUser {
     int id;
@@ -50,7 +65,7 @@ bool convertUsers(const CUser* cUsers, int count, std::vector<User>& outUsers) {
     for (int i = 0; i < count; ++i) {
         User u;
         u.id = cUsers[i].id;
-        u.name = (cUsers[i].name != nullptr) ? std::string(cUsers[i].name) : std::string("");
+        u.name = boundedString(cUsers[i].name, static_cast<std::size_t>(MAX_INPUT_LENGTH));
         u.role = sanitizeRole(cUsers[i].role);
         u.failedCount = (cUsers[i].failedCount >= 0) ? cUsers[i].failedCount : 0;
         u.riskScore = (cUsers[i].riskScore >= 0) ? cUsers[i].riskScore : 0;
@@ -97,7 +112,8 @@ VAULTIFY_API int vaultify_linear_search_users_by_name(
             return BRIDGE_ERROR;
         }
 
-        std::vector<int> matches = linearSearchUsersByName(users, std::string(targetName));
+        std::string safeQuery = boundedString(targetName, static_cast<std::size_t>(MAX_INPUT_LENGTH) + 1);
+        std::vector<int> matches = linearSearchUsersByName(users, safeQuery);
         int written = 0;
         for (std::size_t i = 0; i < matches.size() && written < outCapacity; ++i) {
             outIndices[written] = matches[i];
@@ -222,18 +238,24 @@ VAULTIFY_API int vaultify_write_security_report(
         }
 
         int heatmap[NUM_RESOURCES][NUM_TIME_BLOCKS] = {};
-        if (heatmapFlat != nullptr && numRows > 0 && numCols > 0) {
+        if (heatmapFlat != nullptr &&
+            numRows > 0 && numCols > 0 &&
+            numRows <= MAX_BRIDGE_ITEMS && numCols <= MAX_BRIDGE_ITEMS) {
             int safeRows = (numRows < NUM_RESOURCES) ? numRows : NUM_RESOURCES;
             int safeCols = (numCols < NUM_TIME_BLOCKS) ? numCols : NUM_TIME_BLOCKS;
             for (int r = 0; r < safeRows; ++r) {
                 for (int c = 0; c < safeCols; ++c) {
-                    heatmap[r][c] = heatmapFlat[r * numCols + c];
+                    std::size_t flatIndex =
+                        static_cast<std::size_t>(r) * static_cast<std::size_t>(numCols) +
+                        static_cast<std::size_t>(c);
+                    heatmap[r][c] = heatmapFlat[flatIndex];
                 }
             }
         }
 
         std::vector<AccessRequest> emptyRequests;
         std::vector<Alert> emptyAlerts;
+        std::string safeFilename = boundedString(filename, MAX_BRIDGE_PATH_LENGTH + 1);
         bool ok = writeSecurityReport(
             users,
             emptyRequests,
@@ -242,7 +264,7 @@ VAULTIFY_API int vaultify_write_security_report(
             heatmap,
             NUM_RESOURCES,
             NUM_TIME_BLOCKS,
-            std::string(filename)
+            safeFilename
         );
         return ok ? 1 : 0;
     } catch (...) {

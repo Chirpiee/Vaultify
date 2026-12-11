@@ -20,6 +20,7 @@ const int COL_WIDTH_RULE = 20;
 const int COL_WIDTH_RESOURCE = 20;
 const int COL_WIDTH_BLOCK = 7;
 const int SEPARATOR_WIDTH = 74;
+const std::size_t MAX_REPORT_PATH_LENGTH = 260;
 
 const char* const TIME_BLOCK_LABELS[NUM_TIME_BLOCKS] = {
     "00-03", "04-07", "08-11", "12-15", "16-19", "20-23"
@@ -228,11 +229,15 @@ void writeRiskTable(std::ostream& out, const std::vector<User>& users, const std
     }
 }
 
-// Purpose: Validate that a report output filename is non-empty and free of control characters.
+// Purpose: Validate that a report output filename is non-empty, within path length limits,
+//          free of path traversal sequences (".."), and free of control characters.
 // Inputs: filename (const string path).
-// Result: True if filename passes basic safety checks, false otherwise.
+// Result: True if filename passes safety checks, false otherwise.
 bool isSafeReportFilename(const std::string& filename) {
-    if (filename.empty()) {
+    if (filename.empty() || filename.size() > MAX_REPORT_PATH_LENGTH) {
+        return false;
+    }
+    if (filename.find("..") != std::string::npos) {
         return false;
     }
     for (std::size_t i = 0; i < filename.size(); ++i) {
