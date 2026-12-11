@@ -38,6 +38,24 @@ struct CUser {
     int riskScore;
 };
 
+struct CAlert {
+    const char* ruleName;
+    int userId;
+    int severity;
+    int time;
+    const char* reason;
+};
+
+// Purpose: Safely convert an integer severity value into a valid Severity enum.
+// Inputs: rawSeverity (int).
+// Result: Valid Severity enum value (defaults to LOW if out of range).
+Severity sanitizeSeverity(int rawSeverity) {
+    if (rawSeverity >= static_cast<int>(LOW) && rawSeverity <= static_cast<int>(CRITICAL)) {
+        return static_cast<Severity>(rawSeverity);
+    }
+    return LOW;
+}
+
 // Purpose: Safely convert an integer role value into a valid Role enum.
 // Inputs: rawRole (int).
 // Result: Valid Role enum value (defaults to GUEST if out of range).
@@ -188,6 +206,66 @@ VAULTIFY_API int vaultify_sort_users_order(
                 if (!used[idx] &&
                     originalUsers[idx].id == users[static_cast<std::size_t>(i)].id &&
                     originalUsers[idx].name == users[static_cast<std::size_t>(i)].name) {
+                    used[idx] = true;
+                    matchedIndex = j;
+                    break;
+                }
+            }
+            if (matchedIndex == BRIDGE_ERROR) {
+                return BRIDGE_ERROR;
+            }
+            outOrder[i] = matchedIndex;
+        }
+
+        return count;
+    } catch (...) {
+        return BRIDGE_ERROR;
+    }
+}
+
+// Purpose: C-ABI wrapper calling Member 4's sortAlerts and returning sorted original indices.
+// Inputs: cAlerts, count, outOrder, outCapacity.
+// Result: Number of sorted indices written (equals count), or -1 on error.
+VAULTIFY_API int vaultify_sort_alerts_order(
+    const CAlert* cAlerts,
+    int count,
+    int* outOrder,
+    int outCapacity
+) {
+    try {
+        if (count < 0 || count > MAX_BRIDGE_ITEMS || outCapacity < count) {
+            return BRIDGE_ERROR;
+        }
+        if (count > 0 && (cAlerts == nullptr || outOrder == nullptr)) {
+            return BRIDGE_ERROR;
+        }
+
+        std::vector<Alert> alerts;
+        alerts.reserve(static_cast<std::size_t>(count));
+        for (int i = 0; i < count; ++i) {
+            Alert a;
+            a.ruleName = boundedString(cAlerts[i].ruleName, static_cast<std::size_t>(MAX_INPUT_LENGTH));
+            a.userId = cAlerts[i].userId;
+            a.severity = sanitizeSeverity(cAlerts[i].severity);
+            a.time = (cAlerts[i].time >= 0 && cAlerts[i].time < SECONDS_PER_DAY) ? cAlerts[i].time : 0;
+            a.reason = boundedString(cAlerts[i].reason, static_cast<std::size_t>(MAX_INPUT_LENGTH));
+            alerts.push_back(a);
+        }
+
+        std::vector<Alert> originalAlerts = alerts;
+        sortAlerts(alerts);
+
+        std::vector<bool> used(static_cast<std::size_t>(count), false);
+        for (int i = 0; i < count; ++i) {
+            int matchedIndex = BRIDGE_ERROR;
+            for (int j = 0; j < count; ++j) {
+                std::size_t idx = static_cast<std::size_t>(j);
+                const Alert& target = alerts[static_cast<std::size_t>(i)];
+                if (!used[idx] &&
+                    originalAlerts[idx].userId == target.userId &&
+                    originalAlerts[idx].severity == target.severity &&
+                    originalAlerts[idx].time == target.time &&
+                    originalAlerts[idx].ruleName == target.ruleName) {
                     used[idx] = true;
                     matchedIndex = j;
                     break;

@@ -850,6 +850,7 @@ def main():
 
     # Reports tab state
     report_saved_notice = ""
+    report_scroll_offset = 0
 
     while not window_should_close():
         dt = get_frame_time()
@@ -1441,6 +1442,9 @@ def main():
                 if draw_styled_button(ui_font, Rectangle(cx + 610, cy, 64, 36), "ID", mpos, CARD_BG, border_col=BUBBLES_BLUE, font_size=14):
                     system.insertion_sort("id")
                     set_feedback("INFO", "Sorted users by User ID.")
+                if draw_styled_button(ui_font, Rectangle(cx + 680, cy, 74, 36), "Risk", mpos, CARD_BG, border_col=TOXIC_GREEN, font_size=14):
+                    system.insertion_sort("risk")
+                    set_feedback("INFO", "Sorted users by Risk Score.")
 
                 act_y = cy + 46
                 if draw_styled_button(ui_font, Rectangle(cx, act_y, 175, 36), "+ Register New User", mpos, BLOSSOM_PINK, font_size=14, disabled=not is_admin):
@@ -1461,6 +1465,19 @@ def main():
                     user_search_applied = ""
                     user_scroll_offset = 0
                     set_feedback("INFO", "User list refreshed.")
+                if draw_styled_button(ui_font, Rectangle(cx + 465, act_y, 145, 36), "Binary Search ID", mpos, CARD_BG, border_col=BUBBLES_BLUE, font_size=13):
+                    query_id = user_search_input.strip()
+                    if not query_id:
+                        set_feedback("ERROR", "Enter a User ID (e.g. U004) in the search box first.")
+                    else:
+                        matched = system.binary_search_by_id(query_id)
+                        if matched is not None:
+                            selected_user_id = matched.user_id
+                            user_search_applied = matched.user_id
+                            user_scroll_offset = 0
+                            set_feedback("SUCCESS", f"Binary Search found {matched.user_id} ({matched.username}, {matched.role.name}).")
+                        else:
+                            set_feedback("ERROR", f"Binary Search: User ID '{query_id}' not found.")
 
                 table_y = act_y + 46
                 if show_register_form and is_admin:
@@ -1754,14 +1771,14 @@ def main():
             # ================= TAB 6: ALERTS =================
             elif current_screen == Screen.ALERTS:
                 is_admin = (current_user.role == Role.ADMIN)
-                flagged_users = [u for u in system.users if u.failed_attempts >= threshold]
+                flagged_alerts = system.get_sorted_flagged_users(threshold)
 
                 hdr_box = Rectangle(cx, cy, cw, 64)
                 draw_rectangle_rounded(hdr_box, 0.16, 12, CARD_BG)
                 draw_rectangle_rounded_lines(hdr_box, 0.16, 12, MOJO_PURPLE)
                 draw_icon_crown_m(cx + 34, cy + 32, 16, MOJO_PURPLE, TOXIC_GREEN)
                 draw_ui_text(ui_font, "Security Alerts & Flagged Accounts", cx + 64, cy + 12, 20, WHITE)
-                draw_ui_text(ui_font, f"Rule Policy: Flag at {threshold}+ denied attempts", cx + 64, cy + 38, 14, TOXIC_GREEN)
+                draw_ui_text(ui_font, f"Rule Policy: Flag at {threshold}+ denied attempts (sorted by C++ severity)", cx + 64, cy + 38, 14, TOXIC_GREEN)
 
                 if draw_styled_button(ui_font, Rectangle(cx + cw - 205, cy + 13, 188, 38), "Reset Attempts", mpos, BUTTERCUP_GREEN, text_col=OUTLINE_BLACK, font_size=15, disabled=not is_admin):
                     for u in system.users:
@@ -1771,20 +1788,20 @@ def main():
                     set_feedback("SUCCESS", "ADMIN reset all user failed-attempt counters to 0.")
 
                 list_y = cy + 78
-                if not flagged_users:
+                if not flagged_alerts:
                     ok_box = Rectangle(cx, list_y, cw, 110)
                     draw_rectangle_rounded(ok_box, 0.12, 12, CARD_BG)
                     draw_rectangle_rounded_lines(ok_box, 0.12, 12, BUTTERCUP_GREEN)
                     draw_icon_bolt(cx + 38, list_y + 55, 18, BUTTERCUP_GREEN)
                     draw_ui_text(ui_font, f"All clear! No accounts have reached {threshold}+ denied attempts.", cx + 72, list_y + 44, 18, BUTTERCUP_GREEN)
                 else:
-                    for idx, u in enumerate(flagged_users[:8]):
+                    for idx, (u, sev_lbl) in enumerate(flagged_alerts[:8]):
                         ay = list_y + idx * 62
                         a_rect = Rectangle(cx, ay, cw, 52)
                         draw_rectangle_rounded(a_rect, 0.16, 10, CARD_BG)
-                        draw_rectangle_rounded_lines(a_rect, 0.16, 10, TOXIC_GREEN)
+                        draw_rectangle_rounded_lines(a_rect, 0.16, 10, BLOSSOM_PINK if sev_lbl == "CRITICAL" else TOXIC_GREEN)
                         draw_icon_crown_m(cx + 30, ay + 26, 14, MOJO_PURPLE, TOXIC_GREEN)
-                        draw_ui_text(ui_font, f"{u.user_id}  -  {u.username}  ({u.role.name})", cx + 58, ay + 16, 17, WHITE)
+                        draw_ui_text(ui_font, f"[{sev_lbl}]  {u.user_id}  -  {u.username}  ({u.role.name})", cx + 58, ay + 16, 17, WHITE)
 
                         pill = Rectangle(cx + cw - 220, ay + 11, 200, 30)
                         draw_rectangle_rounded(pill, 0.45, 8, MOJO_PURPLE)
@@ -1793,9 +1810,10 @@ def main():
             # ================= TAB 7: REPORTS =================
             elif current_screen == Screen.REPORTS:
                 if draw_styled_button(ui_font, Rectangle(cx, cy, 260, 44), "Generate Security Report", mpos, BLOSSOM_PINK, border_col=WHITE, font_size=16):
-                    system.export_security_report()
-                    report_saved_notice = "Saved to security_report.txt"
-                    set_feedback("SUCCESS", "Saved to security_report.txt")
+                    export_msg = system.export_security_report()
+                    report_saved_notice = export_msg
+                    report_scroll_offset = 0
+                    set_feedback("SUCCESS", export_msg)
 
                 if report_saved_notice:
                     draw_ui_text(ui_font, report_saved_notice, cx + 280, cy + 13, 17, BUTTERCUP_GREEN)
@@ -1804,13 +1822,17 @@ def main():
                 prev_h = (720 - STATUS_H - 12) - prev_y
                 draw_rectangle_rounded(Rectangle(cx, prev_y, cw, prev_h), 0.06, 12, CARD_BG)
                 draw_rectangle_rounded_lines(Rectangle(cx, prev_y, cw, prev_h), 0.06, 12, BUBBLES_BLUE)
-                draw_ui_text(ui_font, "Report Preview (security_report.txt)", cx + 20, prev_y + 14, 17, BUBBLES_BLUE)
+                draw_ui_text(ui_font, "Report Preview (data/security_report.txt - C++ 6-Section Output)", cx + 20, prev_y + 14, 17, BUBBLES_BLUE)
                 draw_line(int(cx + 16), int(prev_y + 42), int(cx + cw - 16), int(prev_y + 42), CARD_BORDER)
 
-                rep_lines = build_security_report_lines(system)
-                for idx, line in enumerate(rep_lines[:15]):
-                    col_l = TOXIC_GREEN if "!" in line else (BLOSSOM_PINK if "===" in line else TEXT_LIGHT)
-                    draw_ui_text(ui_font, line, cx + 22, prev_y + 52 + idx * 27, 15, col_l)
+                rep_lines = system.get_security_report_preview_lines()
+                max_rep_rows = max(1, int((prev_h - 58) // 24))
+                rep_wheel = int(get_mouse_wheel_move())
+                if rep_wheel != 0:
+                    report_scroll_offset = max(0, min(max(0, len(rep_lines) - max_rep_rows), report_scroll_offset - rep_wheel))
+                for idx, line in enumerate(rep_lines[report_scroll_offset:report_scroll_offset + max_rep_rows]):
+                    col_l = TOXIC_GREEN if ("LOCKED" in line or "CRITICAL" in line) else (BLOSSOM_PINK if ("===" in line or line.startswith("[")) else TEXT_LIGHT)
+                    draw_ui_text(ui_font, line[:96], cx + 22, prev_y + 50 + idx * 24, 14, col_l)
 
             # ================= TAB 8: HELP / ABOUT =================
             elif current_screen == Screen.ABOUT:

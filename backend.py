@@ -16,6 +16,16 @@ class _CUser(ctypes.Structure):
     ]
 
 
+class _CAlert(ctypes.Structure):
+    _fields_ = [
+        ("ruleName", ctypes.c_char_p),
+        ("userId", ctypes.c_int),
+        ("severity", ctypes.c_int),
+        ("time", ctypes.c_int),
+        ("reason", ctypes.c_char_p),
+    ]
+
+
 def _load_cpp_backend():
     """Loads vaultify_backend.dll if present and binds strict ctypes signatures."""
     dll_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vaultify_backend.dll")
@@ -45,6 +55,12 @@ def _load_cpp_backend():
             ctypes.POINTER(ctypes.c_int), ctypes.c_int
         ]
         lib.vaultify_sort_users_order.restype = ctypes.c_int
+
+        lib.vaultify_sort_alerts_order.argtypes = [
+            ctypes.POINTER(_CAlert), ctypes.c_int,
+            ctypes.POINTER(ctypes.c_int), ctypes.c_int
+        ]
+        lib.vaultify_sort_alerts_order.restype = ctypes.c_int
 
         lib.vaultify_write_security_report.argtypes = [
             ctypes.POINTER(_CUser), ctypes.c_int,
@@ -450,4 +466,53 @@ class VaultifySystem:
             for u in flagged:
                 f.write(f"  * {u.user_id} ({u.username}) - {u.role.name}: {u.failed_attempts} denials\n")
         return f"Exported to {filepath}"
+
+    def get_sorted_flagged_users(self, threshold: int = 5) -> list[tuple[User, str]]:
+        """R4: Returns flagged users sorted by alert severity/time via C++ sortAlerts."""
+        flagged: list[tuple[User, int, str]] = []
+        for idx, u in enumerate(self.users):
+            if u.failed_attempts >= threshold:
+                if u.failed_attempts >= threshold + 2:
+                    sev_val, sev_lbl = 3, "CRITICAL"
+                elif u.failed_attempts >= threshold + 1:
+                    sev_val, sev_lbl = 2, "HIGH"
+                else:
+                    sev_val, sev_lbl = 1, "MEDIUM"
+                flagged.append((u, sev_val, sev_lbl))
+
+        n = len(flagged)
+        if n <= 1:
+            return [(u, lbl) for u, _s, lbl in flagged]
+
+        if _CPP_BACKEND is not None and hasattr(_CPP_BACKEND, "vaultify_sort_alerts_order"):
+            c_alerts = (_CAlert * n)()
+            str_bufs: list[bytes] = []
+            for i, (u, sev_val, _lbl) in enumerate(flagged):
+                r_bytes = b"REPEATED_DENIALS"
+                reason_bytes = f"{u.failed_attempts} failed attempts".encode("utf-8", errors="ignore")
+                str_bufs.extend([r_bytes, reason_bytes])
+                c_alerts[i] = _CAlert(
+                    ruleName=r_bytes,
+                    userId=_parse_numeric_id(u.user_id, i + 1),
+                    severity=sev_val,
+                    time=(i + 1) * 60,
+                    reason=reason_bytes,
+                )
+            out_order = (ctypes.c_int * n)()
+            res = _CPP_BACKEND.vaultify_sort_alerts_order(c_alerts, n, out_order, n)
+            if res == n:
+                return [(flagged[int(out_order[i])][0], flagged[int(out_order[i])][2]) for i in range(n)]
+
+        flagged.sort(key=lambda item: (-item[1], _parse_numeric_id(item[0].user_id, 0)))
+        return [(u, lbl) for u, _s, lbl in flagged]
+
+    def get_security_report_preview_lines(self, filepath: str = "data/security_report.txt") -> list[str]:
+        """R5: Returns the lines of the C++-generated 6-section security report."""
+        if not os.path.exists(filepath):
+            self.export_security_report(filepath)
+        try:
+            with open(filepath, "r", encoding="utf-8") as f:
+                return [line.rstrip("\r\n") for line in f.readlines()]
+        except OSError:
+            return ["Unable to load security_report.txt preview."]
     
