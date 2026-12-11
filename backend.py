@@ -1,7 +1,76 @@
+import ctypes
 import os
 from datetime import datetime
 from enum import Enum
 from dataclasses import dataclass
+
+# --- C++ Backend Bridge (Member 4 DLL via ctypes) ---
+
+class _CUser(ctypes.Structure):
+    _fields_ = [
+        ("id", ctypes.c_int),
+        ("name", ctypes.c_char_p),
+        ("role", ctypes.c_int),
+        ("failedCount", ctypes.c_int),
+        ("riskScore", ctypes.c_int),
+    ]
+
+
+def _load_cpp_backend():
+    """Loads vaultify_backend.dll if present and binds strict ctypes signatures."""
+    dll_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vaultify_backend.dll")
+    if not os.path.exists(dll_path):
+        return None
+    try:
+        lib = ctypes.CDLL(dll_path)
+
+        lib.vaultify_linear_search_user_by_id.argtypes = [
+            ctypes.POINTER(_CUser), ctypes.c_int, ctypes.c_int
+        ]
+        lib.vaultify_linear_search_user_by_id.restype = ctypes.c_int
+
+        lib.vaultify_linear_search_users_by_name.argtypes = [
+            ctypes.POINTER(_CUser), ctypes.c_int, ctypes.c_char_p,
+            ctypes.POINTER(ctypes.c_int), ctypes.c_int
+        ]
+        lib.vaultify_linear_search_users_by_name.restype = ctypes.c_int
+
+        lib.vaultify_binary_search_locked_id.argtypes = [
+            ctypes.POINTER(ctypes.c_int), ctypes.c_int, ctypes.c_int
+        ]
+        lib.vaultify_binary_search_locked_id.restype = ctypes.c_int
+
+        lib.vaultify_sort_users_order.argtypes = [
+            ctypes.POINTER(_CUser), ctypes.c_int, ctypes.c_int,
+            ctypes.POINTER(ctypes.c_int), ctypes.c_int
+        ]
+        lib.vaultify_sort_users_order.restype = ctypes.c_int
+
+        lib.vaultify_write_security_report.argtypes = [
+            ctypes.POINTER(_CUser), ctypes.c_int,
+            ctypes.POINTER(ctypes.c_int), ctypes.c_int,
+            ctypes.POINTER(ctypes.c_int), ctypes.c_int, ctypes.c_int,
+            ctypes.c_char_p
+        ]
+        lib.vaultify_write_security_report.restype = ctypes.c_int
+
+        return lib
+    except OSError:
+        return None
+
+
+def _parse_numeric_id(raw_id: str, fallback: int = -1) -> int:
+    """Extracts a positive numeric ID from strings like 'U001' or '101'."""
+    digits = "".join(ch for ch in raw_id if ch.isdigit())
+    if not digits:
+        return fallback
+    try:
+        return int(digits)
+    except ValueError:
+        return fallback
+
+
+_CPP_BACKEND = _load_cpp_backend()
 
 # R7: Enums for Role and all 14 Screens
 class Role(Enum):
@@ -85,7 +154,26 @@ class VaultifySystem:
         self.denied_per_role: list[int] = [0, 0, 0, 0]
         self.history: list[AccessRecord] = []
         self.data_dir = "data"
+        self.cpp_backend_loaded: bool = _CPP_BACKEND is not None
         os.makedirs(self.data_dir, exist_ok=True)
+
+    def _build_c_users(self) -> tuple[ctypes.Array, list[bytes]]:
+        """Builds a CUser array while keeping encoded name buffers alive during FFI calls."""
+        count = len(self.users)
+        c_arr = (_CUser * count)()
+        name_buffers: list[bytes] = []
+        for idx, u in enumerate(self.users):
+            encoded = u.username.encode("utf-8", errors="ignore")
+            name_buffers.append(encoded)
+            num_id = _parse_numeric_id(u.user_id, idx + 1)
+            c_arr[idx] = _CUser(
+                id=num_id,
+                name=encoded,
+                role=int(u.role.value),
+                failedCount=int(u.failed_attempts),
+                riskScore=int(u.failed_attempts * 2),
+            )
+        return c_arr, name_buffers
 
     def load_users(self, filepath: str = "data/users.txt") -> tuple[int, int]:
         """R5: Loads users from file, skipping malformed lines and counting them."""
@@ -218,23 +306,63 @@ class VaultifySystem:
 
         return (allowed, f"{user.username} -> {resource}")
 
-    # --- R4: Manual Search & Sort Algorithms ---
+    # --- R4: Manual Search & Sort Algorithms (delegated to C++ Member 4 DLL) ---
 
     def linear_search(self, query: str) -> list[User]:
-        """R4: Manual linear search by ID or username."""
-        q = query.strip().lower()
+        """R4: Manual linear search by ID or username via C++ backend."""
+        q = query.strip()
         if not q:
             return list(self.users)
-        matches = []
-        for i in range(len(self.users)):
-            u = self.users[i]
-            if q in u.user_id.lower() or q in u.username.lower():
-                matches.append(u)
-        return matches
+        if not self.users:
+            return []
+
+        matched_indices: list[int] = []
+        if _CPP_BACKEND is not None:
+            c_users, _bufs = self._build_c_users()
+            count = len(self.users)
+
+            # 1. Exact ID lookup via C++ linearSearchUserById
+            target_num = _parse_numeric_id(q, -1)
+            if target_num >= 0:
+                idx = _CPP_BACKEND.vaultify_linear_search_user_by_id(c_users, count, target_num)
+                if 0 <= idx < count and idx not in matched_indices:
+                    matched_indices.append(idx)
+
+            # 2. Exact case-insensitive username lookup via C++ linearSearchUsersByName
+            out_buf = (ctypes.c_int * count)()
+            found = _CPP_BACKEND.vaultify_linear_search_users_by_name(
+                c_users, count, q.encode("utf-8", errors="ignore"), out_buf, count
+            )
+            for i in range(max(0, found)):
+                idx = int(out_buf[i])
+                if 0 <= idx < count and idx not in matched_indices:
+                    matched_indices.append(idx)
+
+        # Preserve live partial-substring search UX for the Raylib GUI search bar
+        q_low = q.lower()
+        for i, u in enumerate(self.users):
+            if i not in matched_indices and (q_low in u.user_id.lower() or q_low in u.username.lower()):
+                matched_indices.append(i)
+
+        return [self.users[i] for i in matched_indices]
 
     def insertion_sort(self, mode: str) -> None:
-        """R4: Manual insertion sort by 'id', 'role', or 'failed'."""
+        """R4: Manual insertion sort by 'id', 'role', 'failed', or 'risk' via C++ backend."""
         n = len(self.users)
+        if n <= 1:
+            return
+
+        if _CPP_BACKEND is not None:
+            key_map = {"id": 1, "role": 2, "failed": 3, "risk": 4}
+            sort_key = key_map.get(mode, 1)
+            c_users, _bufs = self._build_c_users()
+            out_order = (ctypes.c_int * n)()
+            res = _CPP_BACKEND.vaultify_sort_users_order(c_users, n, sort_key, out_order, n)
+            if res == n:
+                self.users = [self.users[int(out_order[i])] for i in range(n)]
+                return
+
+        # Fallback if DLL is unavailable
         for i in range(1, n):
             key_user = self.users[i]
             j = i - 1
@@ -255,8 +383,22 @@ class VaultifySystem:
             self.users[j + 1] = key_user
 
     def binary_search_by_id(self, target_id: str) -> User | None:
-        """R4: Sorts by ID first, then performs manual binary search."""
+        """R4: Sorts by ID first, then performs manual binary search via C++ backend."""
+        if not self.users:
+            return None
         self.insertion_sort("id")
+
+        if _CPP_BACKEND is not None:
+            target_num = _parse_numeric_id(target_id, -1)
+            if target_num < 0:
+                return None
+            sorted_ids = [_parse_numeric_id(u.user_id, idx + 1) for idx, u in enumerate(self.users)]
+            c_ids = (ctypes.c_int * len(sorted_ids))(*sorted_ids)
+            idx = _CPP_BACKEND.vaultify_binary_search_locked_id(c_ids, len(sorted_ids), target_num)
+            if 0 <= idx < len(self.users):
+                return self.users[idx]
+            return None
+
         target = target_id.strip().lower()
         low, high = 0, len(self.users) - 1
         while low <= high:
@@ -271,7 +413,30 @@ class VaultifySystem:
         return None
 
     def export_security_report(self, filepath: str = "data/security_report.txt") -> str:
-        """R5: Exports summary report and flagged accounts."""
+        """R5: Exports full 6-section security report via C++ backend."""
+        if _CPP_BACKEND is not None:
+            c_users, _bufs = self._build_c_users()
+            locked_nums = sorted(
+                _parse_numeric_id(u.user_id, idx + 1)
+                for idx, u in enumerate(self.users)
+                if u.locked or u.failed_attempts >= 5
+            )
+            c_locked = (ctypes.c_int * len(locked_nums))(*locked_nums) if locked_nums else None
+            heatmap_flat = (ctypes.c_int * (5 * 6))()
+            status = _CPP_BACKEND.vaultify_write_security_report(
+                c_users,
+                len(self.users),
+                c_locked,
+                len(locked_nums),
+                heatmap_flat,
+                5,
+                6,
+                filepath.encode("utf-8", errors="ignore"),
+            )
+            if status == 1:
+                return f"Exported to {filepath}"
+            return f"Failed to export report to {filepath}"
+
         flagged = [u for u in self.users if u.failed_attempts >= 5]
         with open(filepath, "w", encoding="utf-8") as f:
             f.write("=== VAULTIFY SECURITY REPORT ===\n")

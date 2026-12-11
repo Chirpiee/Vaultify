@@ -1,0 +1,253 @@
+#include "../include/vaultify.h"
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#define VAULTIFY_API __declspec(dllexport)
+#else
+#define VAULTIFY_API
+#endif
+
+namespace {
+
+const int MAX_BRIDGE_ITEMS = 10000;
+const int BRIDGE_ERROR = -1;
+
+struct CUser {
+    int id;
+    const char* name;
+    int role;
+    int failedCount;
+    int riskScore;
+};
+
+// Purpose: Safely convert an integer role value into a valid Role enum.
+// Inputs: rawRole (int).
+// Result: Valid Role enum value (defaults to GUEST if out of range).
+Role sanitizeRole(int rawRole) {
+    if (rawRole >= static_cast<int>(ADMIN) && rawRole <= static_cast<int>(GUEST)) {
+        return static_cast<Role>(rawRole);
+    }
+    return GUEST;
+}
+
+// Purpose: Convert a C array of CUser structs into a validated std::vector<User>.
+// Inputs: cUsers (pointer to CUser array), count (int number of elements), outUsers (reference to vector).
+// Result: True if conversion succeeded, false if pointer/count is invalid.
+bool convertUsers(const CUser* cUsers, int count, std::vector<User>& outUsers) {
+    if (count < 0 || count > MAX_BRIDGE_ITEMS) {
+        return false;
+    }
+    if (count > 0 && cUsers == nullptr) {
+        return false;
+    }
+
+    outUsers.clear();
+    outUsers.reserve(static_cast<std::size_t>(count));
+
+    for (int i = 0; i < count; ++i) {
+        User u;
+        u.id = cUsers[i].id;
+        u.name = (cUsers[i].name != nullptr) ? std::string(cUsers[i].name) : std::string("");
+        u.role = sanitizeRole(cUsers[i].role);
+        u.failedCount = (cUsers[i].failedCount >= 0) ? cUsers[i].failedCount : 0;
+        u.riskScore = (cUsers[i].riskScore >= 0) ? cUsers[i].riskScore : 0;
+        outUsers.push_back(u);
+    }
+    return true;
+}
+
+}  // namespace
+
+extern "C" {
+
+// Purpose: C-ABI wrapper calling Member 4's linearSearchUserById.
+// Inputs: cUsers (CUser array), count (int), targetId (int).
+// Result: Matching index, or -1 if not found or invalid input.
+VAULTIFY_API int vaultify_linear_search_user_by_id(const CUser* cUsers, int count, int targetId) {
+    try {
+        std::vector<User> users;
+        if (!convertUsers(cUsers, count, users)) {
+            return BRIDGE_ERROR;
+        }
+        return linearSearchUserById(users, targetId);
+    } catch (...) {
+        return BRIDGE_ERROR;
+    }
+}
+
+// Purpose: C-ABI wrapper calling Member 4's linearSearchUsersByName.
+// Inputs: cUsers, count, targetName, outIndices (buffer), outCapacity (buffer size).
+// Result: Number of written matching indices, or -1 on invalid input/error.
+VAULTIFY_API int vaultify_linear_search_users_by_name(
+    const CUser* cUsers,
+    int count,
+    const char* targetName,
+    int* outIndices,
+    int outCapacity
+) {
+    try {
+        if (targetName == nullptr || outIndices == nullptr || outCapacity < 0) {
+            return BRIDGE_ERROR;
+        }
+        std::vector<User> users;
+        if (!convertUsers(cUsers, count, users)) {
+            return BRIDGE_ERROR;
+        }
+
+        std::vector<int> matches = linearSearchUsersByName(users, std::string(targetName));
+        int written = 0;
+        for (std::size_t i = 0; i < matches.size() && written < outCapacity; ++i) {
+            outIndices[written] = matches[i];
+            ++written;
+        }
+        return written;
+    } catch (...) {
+        return BRIDGE_ERROR;
+    }
+}
+
+// Purpose: C-ABI wrapper calling Member 4's binarySearchLockedId.
+// Inputs: lockedIds (sorted ascending int array), count (int), targetId (int).
+// Result: Matching index, or -1 if not found or invalid input.
+VAULTIFY_API int vaultify_binary_search_locked_id(const int* lockedIds, int count, int targetId) {
+    try {
+        if (count < 0 || count > MAX_BRIDGE_ITEMS) {
+            return BRIDGE_ERROR;
+        }
+        if (count > 0 && lockedIds == nullptr) {
+            return BRIDGE_ERROR;
+        }
+
+        std::vector<int> ids;
+        ids.reserve(static_cast<std::size_t>(count));
+        for (int i = 0; i < count; ++i) {
+            ids.push_back(lockedIds[i]);
+        }
+        return binarySearchLockedId(ids, targetId);
+    } catch (...) {
+        return BRIDGE_ERROR;
+    }
+}
+
+// Purpose: C-ABI wrapper calling Member 4's sortUsers and returning sorted original indices.
+// Inputs: cUsers, count, sortKey (1=ID, 2=ROLE, 3=FAILED, 4=RISK), outOrder, outCapacity.
+// Result: Number of sorted indices written (equals count), or -1 on error.
+VAULTIFY_API int vaultify_sort_users_order(
+    const CUser* cUsers,
+    int count,
+    int sortKey,
+    int* outOrder,
+    int outCapacity
+) {
+    try {
+        if (count < 0 || count > MAX_BRIDGE_ITEMS || outCapacity < count) {
+            return BRIDGE_ERROR;
+        }
+        if (count > 0 && (cUsers == nullptr || outOrder == nullptr)) {
+            return BRIDGE_ERROR;
+        }
+
+        std::vector<User> users;
+        if (!convertUsers(cUsers, count, users)) {
+            return BRIDGE_ERROR;
+        }
+
+        // Preserve original index mapping before in-place sort via Member 4's sortUsers.
+        std::vector<User> originalUsers = users;
+        UserSortKey key = SORT_BY_ID;
+        if (sortKey >= static_cast<int>(SORT_BY_ID) && sortKey <= static_cast<int>(SORT_BY_RISK_SCORE)) {
+            key = static_cast<UserSortKey>(sortKey);
+        }
+
+        sortUsers(users, key);
+
+        std::vector<bool> used(static_cast<std::size_t>(count), false);
+        for (int i = 0; i < count; ++i) {
+            int matchedIndex = BRIDGE_ERROR;
+            for (int j = 0; j < count; ++j) {
+                std::size_t idx = static_cast<std::size_t>(j);
+                if (!used[idx] &&
+                    originalUsers[idx].id == users[static_cast<std::size_t>(i)].id &&
+                    originalUsers[idx].name == users[static_cast<std::size_t>(i)].name) {
+                    used[idx] = true;
+                    matchedIndex = j;
+                    break;
+                }
+            }
+            if (matchedIndex == BRIDGE_ERROR) {
+                return BRIDGE_ERROR;
+            }
+            outOrder[i] = matchedIndex;
+        }
+
+        return count;
+    } catch (...) {
+        return BRIDGE_ERROR;
+    }
+}
+
+// Purpose: C-ABI wrapper calling Member 4's writeSecurityReport.
+// Inputs: cUsers, userCount, lockedIds, lockedCount, heatmapFlat, numRows, numCols, filename.
+// Result: 1 if report written successfully, 0 on failure, -1 on invalid input.
+VAULTIFY_API int vaultify_write_security_report(
+    const CUser* cUsers,
+    int userCount,
+    const int* lockedIds,
+    int lockedCount,
+    const int* heatmapFlat,
+    int numRows,
+    int numCols,
+    const char* filename
+) {
+    try {
+        if (filename == nullptr || lockedCount < 0 || lockedCount > MAX_BRIDGE_ITEMS) {
+            return BRIDGE_ERROR;
+        }
+        if (lockedCount > 0 && lockedIds == nullptr) {
+            return BRIDGE_ERROR;
+        }
+
+        std::vector<User> users;
+        if (!convertUsers(cUsers, userCount, users)) {
+            return BRIDGE_ERROR;
+        }
+
+        std::vector<int> locked;
+        locked.reserve(static_cast<std::size_t>(lockedCount));
+        for (int i = 0; i < lockedCount; ++i) {
+            locked.push_back(lockedIds[i]);
+        }
+
+        int heatmap[NUM_RESOURCES][NUM_TIME_BLOCKS] = {};
+        if (heatmapFlat != nullptr && numRows > 0 && numCols > 0) {
+            int safeRows = (numRows < NUM_RESOURCES) ? numRows : NUM_RESOURCES;
+            int safeCols = (numCols < NUM_TIME_BLOCKS) ? numCols : NUM_TIME_BLOCKS;
+            for (int r = 0; r < safeRows; ++r) {
+                for (int c = 0; c < safeCols; ++c) {
+                    heatmap[r][c] = heatmapFlat[r * numCols + c];
+                }
+            }
+        }
+
+        std::vector<AccessRequest> emptyRequests;
+        std::vector<Alert> emptyAlerts;
+        bool ok = writeSecurityReport(
+            users,
+            emptyRequests,
+            emptyAlerts,
+            locked,
+            heatmap,
+            NUM_RESOURCES,
+            NUM_TIME_BLOCKS,
+            std::string(filename)
+        );
+        return ok ? 1 : 0;
+    } catch (...) {
+        return BRIDGE_ERROR;
+    }
+}
+
+}  // extern "C"
