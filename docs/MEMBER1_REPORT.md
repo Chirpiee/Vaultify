@@ -3,8 +3,6 @@
 **Project:** Vaultify — Access Control & Insider-Threat Detection System  
 **Role:** Member 1 — Input Validation, CSV Parsing & File I/O (`include/vaultify.h`, `src/validation.cpp`, `src/files.cpp`)  
 **Branch:** `Member1`  
-**Student Name:** [Enter Your Full Name]  
-**Roll Number:** [Enter Your Roll Number]  
 
 ---
 
