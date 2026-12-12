@@ -1,0 +1,55 @@
+==========================================================================
+VAULTIFY SECURITY REPORT
+==========================================================================
+
+[1. SUMMARY]
+Total Users:        10
+Total Requests:     0
+Total Alerts:       0
+Total Locked Users: 4
+
+[2. USERS]
+ID      NAME              ROLE        FAILED  RISK    STATUS    
+--------------------------------------------------------------------------
+8       him               GUEST       7       14      LOCKED    
+4       mojo              GUEST       6       12      LOCKED    
+6       mayor             GUEST       5       10      LOCKED    
+10      princess          GUEST       5       10      LOCKED    
+9       fuzzy             EMPLOYEE    3       6       ACTIVE    
+3       buttercup         EMPLOYEE    2       4       ACTIVE    
+2       bubbles           MANAGER     1       2       ACTIVE    
+1       blossom           ADMIN       0       0       ACTIVE    
+5       professor         ADMIN       0       0       ACTIVE    
+7       msbellam          MANAGER     0       0       ACTIVE    
+
+[3. ALERTS]
+No alerts recorded.
+
+[4. RISK TABLE]
+ID      NAME              RISK    STATUS    
+--------------------------------------------------------------------------
+8       him               14      LOCKED    
+4       mojo              12      LOCKED    
+6       mayor             10      LOCKED    
+10      princess          10      LOCKED    
+9       fuzzy             6       ACTIVE    
+3       buttercup         4       ACTIVE    
+2       bubbles           2       ACTIVE    
+1       blossom           0       ACTIVE    
+5       professor         0       ACTIVE    
+7       msbellam          0       ACTIVE    
+
+[5. LOCKED USERS]
+- ID 4 (mojo)
+- ID 6 (mayor)
+- ID 8 (him)
+- ID 10 (princess)
+
+[6. ACCESS HEATMAP]
+RESOURCE              00-03  04-07  08-11  12-15  16-19  20-23
+--------------------------------------------------------------
+PUBLIC_NOTICES            0      0      0      0      0      0
+GENERAL_DOCS              0      0      0      0      0      0
+EMPLOYEE_RECORDS          0      0      0      0      0      0
+FINANCIAL_REPORTS         0      0      0      0      0      0
+SYSTEM_SETTINGS           0      0      0      0      0      0

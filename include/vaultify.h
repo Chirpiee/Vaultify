@@ -2,6 +2,7 @@
 #define VAULTIFY_H
 
 #include <string>
+#include <vector>
 
 // ===== MEMBER 2 TYPES =====
 
@@ -56,6 +57,142 @@ struct Rule {
     Severity severity;
 };
 
+// ===== MEMBER 1 PROTOTYPES =====
+
 // ===== MEMBER 2 PROTOTYPES =====
+
+// Purpose: Convert text to a Role enum.
+// Inputs: text (const std::string&), outRole (Role&).
+// Result: true if valid role text, false otherwise.
+bool textToRole(const std::string& text, Role& outRole);
+
+// Purpose: Convert text to a Resource enum.
+// Inputs: text (const std::string&), outResource (Resource&).
+// Result: true if valid resource text, false otherwise.
+bool textToResource(const std::string& text, Resource& outResource);
+
+// Purpose: Convert a Role enum to its string representation.
+// Inputs: role (Role).
+// Result: std::string name of the role.
+std::string roleToText(Role role);
+
+// Purpose: Convert a Resource enum to its string representation.
+// Inputs: resource (Resource).
+// Result: std::string name of the resource.
+std::string resourceToText(Resource resource);
+
+// Purpose: Look up permission matrix and decide access, with a reason string.
+// Inputs: matrix (const int[][NUM_RESOURCES]), role (Role), resource (Resource), reason (std::string&).
+// Result: Decision (GRANTED or DENIED).
+Decision checkAccess(const int matrix[][NUM_RESOURCES], Role role, Resource resource, std::string& reason);
+
+// Purpose: Find a user pointer by ID in the users vector.
+// Inputs: users (std::vector<User>&), id (int).
+// Result: User* pointer to matching user, or nullptr if not found.
+User* getUserPointer(std::vector<User>& users, int id);
+
+// Purpose: Option 2 handler - Register a new user with duplicate ID check.
+// Inputs: users (std::vector<User>&).
+// Result: none.
+void registerUser(std::vector<User>& users);
+
+// Purpose: Option 3 handler - Change user role using a pointer.
+// Inputs: users (std::vector<User>&).
+// Result: none.
+void changeUserRole(std::vector<User>& users);
+
+// Purpose: Option 4 handler - Manual access check, record request, update failed count.
+// Inputs: users (std::vector<User>&), matrix (const int[][NUM_RESOURCES]), requests (std::vector<AccessRequest>&).
+// Result: none.
+void handleCheckAccess(std::vector<User>& users, const int matrix[][NUM_RESOURCES], std::vector<AccessRequest>& requests);
+
+// Purpose: Write access requests and decisions to access_history.txt.
+// Inputs: filename (const std::string&), requests (const std::vector<AccessRequest>&).
+// Result: true if written successfully, false on error.
+bool saveAccessHistory(const std::string& filename, const std::vector<AccessRequest>& requests);
+
+// ===== MEMBER 3 PROTOTYPES =====
+
+// ===== MEMBER 4 PROTOTYPES =====
+
+enum MenuOption {
+    MENU_LOAD_DATA = 1,
+    MENU_REGISTER_USER = 2,
+    MENU_CHANGE_ROLE = 3,
+    MENU_CHECK_ACCESS = 4,
+    MENU_PROCESS_DETECT = 5,
+    MENU_RISK_LOCKED = 6,
+    MENU_SEARCH = 7,
+    MENU_SORT_USERS = 8,
+    MENU_HEATMAP = 9,
+    MENU_EXPORT_REPORT = 10,
+    MENU_EXIT = 11
+};
+
+enum UserSortKey {
+    SORT_BY_ID = 1,
+    SORT_BY_ROLE = 2,
+    SORT_BY_FAILED_COUNT = 3,
+    SORT_BY_RISK_SCORE = 4
+};
+
+// Purpose: Print the 11 Vaultify menu options.
+// Inputs: none.
+// Result: Displays the formatted menu to standard output.
+void displayMenu();
+
+// Purpose: Find a user's index in the users list by ID using linear search.
+// Inputs: users (const vector of User), targetId (int user ID to find).
+// Result: Index of the matching user, or -1 if not found.
+int linearSearchUserById(const std::vector<User>& users, int targetId);
+
+// Purpose: Find all user indices whose name matches the target name using linear search.
+// Inputs: users (const vector of User), targetName (const string name to search).
+// Result: Vector of matching user indices (empty if none found).
+std::vector<int> linearSearchUsersByName(const std::vector<User>& users, const std::string& targetName);
+
+// Purpose: Check whether a user ID exists in the sorted locked-IDs list using binary search.
+// Inputs: lockedIds (const sorted vector of int IDs), targetId (int user ID to find).
+// Result: Index of targetId in lockedIds, or -1 if not found.
+int binarySearchLockedId(const std::vector<int>& lockedIds, int targetId);
+
+// Purpose: Sort the users vector in place by the selected key using a manual sort algorithm.
+// Inputs: users (reference to vector of User), sortKey (UserSortKey).
+// Result: Modifies users in place into the requested order.
+void sortUsers(std::vector<User>& users, UserSortKey sortKey);
+
+// Purpose: Sort alerts in place by severity (CRITICAL first), then by time ascending.
+// Inputs: alerts (reference to vector of Alert).
+// Result: Modifies alerts in place into severity-then-time order.
+void sortAlerts(std::vector<Alert>& alerts);
+
+// Purpose: Display all users in an aligned table including locked status.
+// Inputs: users (const vector of User), lockedIds (const sorted vector of int).
+// Result: Prints the formatted users table.
+void displayUsers(const std::vector<User>& users, const std::vector<int>& lockedIds);
+
+// Purpose: Display alerts with severity, HH:MM:SS time, rule name, user ID, and reason.
+// Inputs: alerts (const vector of Alert).
+// Result: Prints the formatted alerts table.
+void displayAlerts(const std::vector<Alert>& alerts);
+
+// Purpose: Display the 2-D access heatmap table with bounds checks.
+// Inputs: heatmap (2-D int array), numRows (int), numCols (int).
+// Result: Prints the aligned resource-by-time-block heatmap.
+void displayHeatmap(const int heatmap[][NUM_TIME_BLOCKS], int numRows, int numCols);
+
+// Purpose: Write the full security report (summary, users, alerts, risk, locked users, heatmap) to a file.
+// Inputs: users, requests, alerts, lockedIds, heatmap, numRows, numCols, filename.
+// Result: Returns true if the report file was written successfully, false on error.
+bool writeSecurityReport(
+    const std::vector<User>& users,
+    const std::vector<AccessRequest>& requests,
+    const std::vector<Alert>& alerts,
+    const std::vector<int>& lockedIds,
+    const int heatmap[][NUM_TIME_BLOCKS],
+    int numRows,
+    int numCols,
+    const std::string& filename
+);
 
 #endif

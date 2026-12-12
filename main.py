@@ -786,6 +786,8 @@ def main():
 
     app_stage = "INTRO"
     anim_t = 0.0
+    fight_t = 0.0
+    fight_sparks: list[list[float]] = []
 
     current_user: User | None = None
     current_screen = Screen.DASHBOARD
@@ -828,14 +830,18 @@ def main():
 
     # Users tab state
     user_search_input = ""
-    user_search_applied = ""
     user_scroll_offset = 0
     selected_user_id: str | None = None
+    active_sort_mode = ""
     show_register_form = False
-    reg_id = ""
     reg_name = ""
     reg_role_idx = 2
     reg_inline_error = ""
+    show_edit_form = False
+    edit_user_id = ""
+    edit_name = ""
+    edit_role_idx = 2
+    edit_inline_error = ""
 
     # Check Access tab state
     ca_user_idx = 0
@@ -850,6 +856,7 @@ def main():
 
     # Reports tab state
     report_saved_notice = ""
+    report_scroll_offset = 0
 
     while not window_should_close():
         dt = get_frame_time()
@@ -1136,7 +1143,9 @@ def main():
                     if user_obj is not None:
                         current_user = user_obj
                         current_screen = Screen.DASHBOARD
-                        app_stage = "APP"
+                        app_stage = "FIGHT_INTRO"
+                        fight_t = 0.0
+                        fight_sparks = []
                         login_pass = ""
                         login_msg = ""
                         ca_user_idx = 0
@@ -1208,6 +1217,186 @@ def main():
                         cap_error = f"Select all 3 {cap_target_name} tiles and try again!"
                         cap_target_key, cap_target_name, cap_tiles = generate_captcha_challenge()
                         cap_selected = [False] * 9
+
+        # ================= STAGE 3.5: POST-LOGIN CHARACTER FIGHT ANIMATION =================
+        elif app_stage == "FIGHT_INTRO":
+            FIGHT_DURATION = 3.2
+            fight_t += dt
+            is_mojo_login = (current_user is not None and current_user.role == Role.GUEST)
+
+            # Screen shake during clash & finishing impact
+            shake_x = 0.0
+            shake_y = 0.0
+            if 0.85 <= fight_t <= 2.40:
+                intensity = 10.0 if 1.75 <= fight_t <= 2.15 else 4.5
+                shake_x = random.uniform(-intensity, intensity)
+                shake_y = random.uniform(-intensity, intensity)
+
+            # Dynamic battle background
+            clear_background(BG_DEEP_BLUE)
+            draw_rectangle_gradient_v(0, 0, 1280, 720, BG_DEEP_BLUE, BG_ROYAL_PURPLE)
+
+            # Anime-style horizontal speed lines
+            for i in range(18):
+                ly = int((i * 41 + fight_t * 140) % 720)
+                lx_off = int((fight_t * (550 + (i % 5) * 180) + i * 97) % 1600) - 320
+                l_len = 140 + (i % 4) * 65
+                line_col = with_alpha(RAINBOW_COLS[i % len(RAINBOW_COLS)], 55)
+                draw_line_ex(Vector2(lx_off, ly), Vector2(lx_off + l_len, ly), 2.5, line_col)
+
+            # Starfield shimmer
+            for sx, sy, sr, sph in bg_stars:
+                tw = 0.55 + 0.45 * math.sin(fight_t * 6.0 + sph)
+                draw_circle(int(sx + shake_x * 0.3), int(sy + shake_y * 0.3), sr * tw, with_alpha(STAR_YELLOW, int(190 * tw)))
+
+            # Character positions by battle beat
+            if fight_t < 0.85:
+                p = min(1.0, fight_t / 0.85)
+                ease = 1.0 - (1.0 - p) ** 3
+                hero_x = -120.0 + ease * 420.0
+                mojo_x = 1400.0 - ease * 420.0
+                hero_bob = math.sin(fight_t * 12.0) * 12.0
+                mojo_bob = math.cos(fight_t * 11.0) * 12.0
+            elif fight_t < 1.75:
+                hero_x = 300.0 + math.sin(fight_t * 24.0) * 8.0
+                mojo_x = 980.0 - math.sin(fight_t * 24.0) * 8.0
+                hero_bob = math.sin(fight_t * 16.0) * 8.0
+                mojo_bob = math.cos(fight_t * 16.0) * 8.0
+            elif fight_t < 2.50:
+                p = (fight_t - 1.75) / 0.75
+                ease = p * p
+                if is_mojo_login:
+                    mojo_x = 980.0 - ease * 340.0
+                    hero_x = 300.0 - ease * 520.0
+                else:
+                    hero_x = 300.0 + ease * 340.0
+                    mojo_x = 980.0 + ease * 520.0
+                hero_bob = math.sin(fight_t * 22.0) * 14.0
+                mojo_bob = math.sin(fight_t * 28.0) * 24.0
+            else:
+                hero_x = 640.0 if not is_mojo_login else -260.0
+                mojo_x = 640.0 if is_mojo_login else 1560.0
+                hero_bob = math.sin(fight_t * 6.0) * 8.0
+                mojo_bob = math.sin(fight_t * 6.0) * 8.0
+
+            # Flight trails behind heroes & Mojo during charge/surge
+            if fight_t < 2.50:
+                hero_trails = [
+                    (hero_x - 25, 240 + hero_bob, BLOSSOM_PINK),
+                    (hero_x + 15, 355 + hero_bob * 0.7, BUBBLES_BLUE),
+                    (hero_x - 25, 470 - hero_bob, BUTTERCUP_GREEN),
+                ]
+                for tx, ty, tcol in hero_trails:
+                    for seg in range(5):
+                        draw_rectangle_rounded(
+                            Rectangle(tx - 55 - seg * 46 + shake_x, ty - 14 + shake_y, 52, 28),
+                            0.5, 6, with_alpha(tcol, max(20, 165 - seg * 32))
+                        )
+                for seg in range(5):
+                    draw_rectangle_rounded(
+                        Rectangle(mojo_x + 35 + seg * 46 + shake_x, 340 + mojo_bob + shake_y, 56, 34),
+                        0.5, 6, with_alpha(TOXIC_GREEN if seg % 2 == 0 else MOJO_PURPLE, max(20, 160 - seg * 30))
+                    )
+
+            # Beat 2 & early Beat 3: Energy Beam Clash!
+            if 0.85 <= fight_t <= 2.15:
+                clash_p = min(1.0, (fight_t - 0.85) / 0.90)
+                if fight_t < 1.75:
+                    clash_x = 640.0 + math.sin(fight_t * 32.0) * 28.0
+                else:
+                    surge = (fight_t - 1.75) / 0.40
+                    clash_x = 640.0 - surge * 380.0 if is_mojo_login else 640.0 + surge * 380.0
+                clash_y = 355.0
+
+                # Triple Powerpuff beams
+                beam_sources = [
+                    (hero_x + 35, 245 + hero_bob, BLOSSOM_PINK),
+                    (hero_x + 55, 355 + hero_bob * 0.7, BUBBLES_BLUE),
+                    (hero_x + 35, 465 - hero_bob, BUTTERCUP_GREEN),
+                ]
+                for bx, by, bcol in beam_sources:
+                    draw_line_ex(Vector2(bx + shake_x, by + shake_y), Vector2(clash_x + shake_x, clash_y + shake_y), 16.0, with_alpha(bcol, 130))
+                    draw_line_ex(Vector2(bx + shake_x, by + shake_y), Vector2(clash_x + shake_x, clash_y + shake_y), 6.5, WHITE)
+
+                # Mojo villain beam
+                draw_line_ex(Vector2(mojo_x - 35 + shake_x, 355 + mojo_bob + shake_y), Vector2(clash_x + shake_x, clash_y + shake_y), 24.0, with_alpha(MOJO_PURPLE, 150))
+                draw_line_ex(Vector2(mojo_x - 35 + shake_x, 355 + mojo_bob + shake_y), Vector2(clash_x + shake_x, clash_y + shake_y), 11.0, TOXIC_GREEN)
+
+                # Central clash orb & sparks
+                orb_r = 34.0 + 18.0 * math.sin(fight_t * 35.0) + clash_p * 14.0
+                draw_circle(int(clash_x + shake_x), int(clash_y + shake_y), orb_r * 1.45, with_alpha(STAR_YELLOW, 90))
+                draw_circle(int(clash_x + shake_x), int(clash_y + shake_y), orb_r, with_alpha(BLOSSOM_PINK if not is_mojo_login else TOXIC_GREEN, 200))
+                draw_circle(int(clash_x + shake_x), int(clash_y + shake_y), orb_r * 0.52, WHITE)
+
+                for _ in range(3):
+                    ang = random.uniform(0.0, 6.283)
+                    spd = random.uniform(180.0, 480.0)
+                    fight_sparks.append([clash_x, clash_y, math.cos(ang) * spd, math.sin(ang) * spd, 0.45, random.choice([0, 1, 2, 3])])
+
+            # Update and render impact sparks
+            spark_palette = [STAR_YELLOW, BLOSSOM_PINK, BUBBLES_BLUE, TOXIC_GREEN]
+            alive_sparks: list[list[float]] = []
+            for sp in fight_sparks:
+                sp[0] += sp[2] * dt
+                sp[1] += sp[3] * dt
+                sp[4] -= dt
+                if sp[4] > 0.0:
+                    alive_sparks.append(sp)
+                    s_col = with_alpha(spark_palette[int(sp[5]) % len(spark_palette)], int(255 * min(1.0, sp[4] / 0.45)))
+                    draw_circle(int(sp[0] + shake_x), int(sp[1] + shake_y), 5.0 * (sp[4] / 0.45) + 2.0, s_col)
+            fight_sparks = alive_sparks
+
+            # Shockwave ring on finishing blow
+            if 1.75 <= fight_t <= 2.45:
+                sw_p = (fight_t - 1.75) / 0.70
+                sw_r = 40.0 + sw_p * 520.0
+                sw_alpha = int(220 * (1.0 - sw_p))
+                sw_col = TOXIC_GREEN if is_mojo_login else STAR_YELLOW
+                draw_circle_lines(int(640 + shake_x), int(355 + shake_y), sw_r, with_alpha(sw_col, sw_alpha))
+                draw_circle_lines(int(640 + shake_x), int(355 + shake_y), sw_r - 4.0, with_alpha(WHITE, sw_alpha))
+
+            # Draw combatant sprites
+            if fight_t < 2.50:
+                draw_sprite_key(sprites, "blossom", int(hero_x - 20 + shake_x), int(240 + hero_bob + shake_y), 64)
+                draw_sprite_key(sprites, "bubbles", int(hero_x + 25 + shake_x), int(355 + hero_bob * 0.7 + shake_y), 66)
+                draw_sprite_key(sprites, "buttercup", int(hero_x - 20 + shake_x), int(470 - hero_bob + shake_y), 64)
+                draw_sprite_key(sprites, "mojo", int(mojo_x + shake_x), int(355 + mojo_bob + shake_y), 86)
+
+            # Comic impact callouts
+            if 1.05 <= fight_t <= 1.70:
+                draw_ui_text(ui_font, "CLASH!", 580 + shake_x, 238 + shake_y, 34, STAR_YELLOW, spacing=2.0)
+            elif 1.75 <= fight_t <= 2.35:
+                boom_txt = "ZAP!! MWAAHAHA!" if is_mojo_login else "POW!! VAULT SECURED!"
+                bw = measure_text_ex(ui_font, boom_txt, 36, 2.0).x
+                draw_ui_text(ui_font, boom_txt, 640 - bw / 2.0 + shake_x, 195 + shake_y, 36, TOXIC_GREEN if is_mojo_login else STAR_YELLOW, spacing=2.0)
+
+            # Beat 4: Victory pose of the logged-in user's character
+            if fight_t >= 2.35 and current_user is not None:
+                v_p = min(1.0, (fight_t - 2.35) / 0.40)
+                v_col = role_theme_color(current_user.role)
+                draw_circle(640, 320, 96.0 + 12.0 * math.sin(fight_t * 10.0), with_alpha(v_col, int(90 * v_p)))
+                draw_circle_lines(640, 320, 118.0 * v_p, with_alpha(STAR_YELLOW, int(210 * v_p)))
+                draw_sprite_key(sprites, role_to_sprite_key(current_user.role), 640, int(320 + math.sin(fight_t * 8.0) * 6.0), int(96 * v_p))
+
+                acc_txt = "ACCESS GRANTED!"
+                aw = measure_text_ex(ui_font, acc_txt, 38, 2.5).x
+                draw_ui_text(ui_font, acc_txt, 640 - aw / 2.0, 445, 38, BUTTERCUP_GREEN, spacing=2.5)
+
+                wel_txt = f"Welcome, {current_user.username} ({current_user.role.name})"
+                ww = measure_text_ex(ui_font, wel_txt, 22, 1.2).x
+                draw_ui_text(ui_font, wel_txt, 640 - ww / 2.0, 498, 22, WHITE, spacing=1.2)
+
+            # Top title banner
+            top_txt = "MOJO INFILTRATION SEQUENCE" if is_mojo_login else "VAULTIFY SECURITY CLASH"
+            tw = measure_text_ex(ui_font, top_txt, 24, 2.0).x
+            draw_ui_text(ui_font, top_txt, 640 - tw / 2.0, 36, 24, lighten_color(BLOSSOM_PINK, 0.2), spacing=2.0)
+
+            # Subtle Skip button & keyboard skip
+            skip_rect = Rectangle(1148, 660, 108, 36)
+            if (draw_styled_button(ui_font, skip_rect, "SKIP >>", mpos, CARD_BG, border_col=BUBBLES_BLUE, font_size=14)
+                    or is_key_pressed(KEY_SPACE) or is_key_pressed(KEY_ENTER)
+                    or fight_t >= FIGHT_DURATION):
+                app_stage = "APP"
 
         # ================= STAGE 4: AUTHENTICATED VAULTIFY APPLICATION =================
         else:
@@ -1421,46 +1610,64 @@ def main():
             # ================= TAB 2: USERS =================
             elif current_screen == Screen.USERS:
                 is_admin = (current_user.role == Role.ADMIN)
-                s_rect = Rectangle(cx, cy, 240, 36)
+                s_rect = Rectangle(cx, cy, 310, 36)
                 if is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and check_collision_point_rec(mpos, s_rect):
                     active_box = 30
-                user_search_input = handle_login_field(ui_font, s_rect, user_search_input, "Search ID or Name...", 24, active_box == 30, False, anim_t, BUBBLES_BLUE)
-
-                if draw_styled_button(ui_font, Rectangle(cx + 248, cy, 86, 36), "Search", mpos, BUBBLES_BLUE, text_col=OUTLINE_BLACK, font_size=14):
-                    user_search_applied = user_search_input.strip()
+                prev_search_input = user_search_input
+                user_search_input = handle_login_field(ui_font, s_rect, user_search_input, "Live search ID or Name...", 24, active_box == 30, False, anim_t, BUBBLES_BLUE)
+                if user_search_input != prev_search_input:
                     user_scroll_offset = 0
-                    set_feedback("INFO", f"Filtered users by '{user_search_applied}'." if user_search_applied else "Showing all users.")
 
-                draw_ui_text(ui_font, "Sort:", cx + 352, cy + 9, 15, TEXT_MUTED)
-                if draw_styled_button(ui_font, Rectangle(cx + 394, cy, 78, 36), "Role", mpos, CARD_BG, border_col=BLOSSOM_PINK, font_size=14):
-                    system.insertion_sort("role")
-                    set_feedback("INFO", "Sorted users by Role.")
-                if draw_styled_button(ui_font, Rectangle(cx + 478, cy, 126, 36), "Failed Attempts", mpos, CARD_BG, border_col=MOJO_PURPLE, font_size=13):
-                    system.insertion_sort("failed")
-                    set_feedback("INFO", "Sorted users by Failed Attempts.")
-                if draw_styled_button(ui_font, Rectangle(cx + 610, cy, 64, 36), "ID", mpos, CARD_BG, border_col=BUBBLES_BLUE, font_size=14):
-                    system.insertion_sort("id")
-                    set_feedback("INFO", "Sorted users by User ID.")
+                draw_ui_text(ui_font, "Sort:", cx + 332, cy + 9, 15, TEXT_MUTED)
+                sort_specs = [
+                    ("role",   "Role",            cx + 374, 78,  BLOSSOM_PINK,    WHITE,         14),
+                    ("failed", "Failed Attempts", cx + 458, 126, MOJO_PURPLE,     WHITE,         13),
+                    ("id",     "ID",              cx + 590, 64,  BUBBLES_BLUE,    OUTLINE_BLACK, 14),
+                    ("risk",   "Risk",            cx + 660, 74,  TOXIC_GREEN,     OUTLINE_BLACK, 14),
+                ]
+                for s_key, s_lbl, sx, sw, s_col, s_active_txt, s_fs in sort_specs:
+                    is_s_active = (active_sort_mode == s_key)
+                    s_bg = s_col if is_s_active else CARD_BG
+                    s_txt_col = s_active_txt if is_s_active else WHITE
+                    if draw_styled_button(ui_font, Rectangle(sx, cy, sw, 36), s_lbl, mpos, s_bg, border_col=s_col, text_col=s_txt_col, font_size=s_fs):
+                        active_sort_mode = s_key
+                        system.insertion_sort(s_key)
+                        set_feedback("INFO", f"Sorted users by {s_lbl}.")
 
                 act_y = cy + 46
                 if draw_styled_button(ui_font, Rectangle(cx, act_y, 175, 36), "+ Register New User", mpos, BLOSSOM_PINK, font_size=14, disabled=not is_admin):
                     show_register_form = not show_register_form
-                    reg_inline_error = ""
-                if draw_styled_button(ui_font, Rectangle(cx + 185, act_y, 155, 36), "Change Role", mpos, MOJO_PURPLE, font_size=14, disabled=not is_admin):
+                    if show_register_form:
+                        show_edit_form = False
+                        reg_inline_error = ""
+                if draw_styled_button(ui_font, Rectangle(cx + 185, act_y, 155, 36), "Edit User", mpos, MOJO_PURPLE, font_size=14, disabled=not is_admin):
                     if selected_user_id is None:
-                        set_feedback("ERROR", "Click a user row in the table first to change their role.")
+                        set_feedback("ERROR", "Click a user row in the table first to edit.")
                     else:
                         idx_match = next((i for i, u in enumerate(system.users) if u.user_id == selected_user_id), None)
                         if idx_match is not None:
                             u_target = system.users[idx_match]
-                            next_role = Role((u_target.role.value + 1) % 4)
-                            system.change_role(idx_match, next_role)
-                            set_feedback("SUCCESS", f"Updated {u_target.username} ({u_target.user_id}) to {next_role.name}.")
-                if draw_styled_button(ui_font, Rectangle(cx + 350, act_y, 105, 36), "Refresh", mpos, BUTTERCUP_GREEN, text_col=OUTLINE_BLACK, font_size=14):
-                    user_search_input = ""
-                    user_search_applied = ""
-                    user_scroll_offset = 0
-                    set_feedback("INFO", "User list refreshed.")
+                            show_register_form = False
+                            show_edit_form = True
+                            edit_user_id = u_target.user_id
+                            edit_name = u_target.username
+                            edit_role_idx = u_target.role.value
+                            edit_inline_error = ""
+                            active_box = 33
+                if draw_styled_button(ui_font, Rectangle(cx + 350, act_y, 150, 36), "Binary Search ID", mpos, CARD_BG, border_col=BUBBLES_BLUE, font_size=13):
+                    query_id = user_search_input.strip()
+                    if not query_id:
+                        set_feedback("ERROR", "Enter a User ID (e.g. U004) in the search box first.")
+                    else:
+                        matched = system.binary_search_by_id(query_id)
+                        if matched is not None:
+                            active_sort_mode = "id"
+                            selected_user_id = matched.user_id
+                            user_search_input = matched.user_id
+                            user_scroll_offset = 0
+                            set_feedback("SUCCESS", f"Binary Search found {matched.user_id} ({matched.username}, {matched.role.name}).")
+                        else:
+                            set_feedback("ERROR", f"Binary Search: User ID '{query_id}' not found.")
 
                 table_y = act_y + 46
                 if show_register_form and is_admin:
@@ -1468,16 +1675,17 @@ def main():
                     f_rect = Rectangle(cx, table_y, cw, form_h)
                     draw_rectangle_rounded(f_rect, 0.12, 10, CARD_BG)
                     draw_rectangle_rounded_lines(f_rect, 0.12, 10, BLOSSOM_PINK)
-                    draw_ui_text(ui_font, "Register New User", cx + 16, table_y + 10, 16, BLOSSOM_PINK)
+                    next_auto_id = system.generate_next_user_id()
+                    draw_ui_text(ui_font, "Register New User (Auto ID)", cx + 16, table_y + 10, 16, BLOSSOM_PINK)
 
-                    id_box = Rectangle(cx + 16, table_y + 40, 145, 34)
+                    id_badge = Rectangle(cx + 16, table_y + 40, 145, 34)
+                    draw_rectangle_rounded(id_badge, 0.2, 8, INPUT_DARK_BG)
+                    draw_rectangle_rounded_lines(id_badge, 0.2, 8, BUBBLES_BLUE)
+                    draw_ui_text(ui_font, f"ID: {next_auto_id}", cx + 30, table_y + 49, 15, BUBBLES_BLUE)
+
                     nm_box = Rectangle(cx + 172, table_y + 40, 210, 34)
-                    if is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-                        if check_collision_point_rec(mpos, id_box):
-                            active_box = 31
-                        elif check_collision_point_rec(mpos, nm_box):
-                            active_box = 32
-                    reg_id = handle_login_field(ui_font, id_box, reg_id, "ID (e.g. U012)", 16, active_box == 31, False, anim_t, BLOSSOM_PINK)
+                    if is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and check_collision_point_rec(mpos, nm_box):
+                        active_box = 32
                     reg_name = handle_login_field(ui_font, nm_box, reg_name, "Full Name / Username", 24, active_box == 32, False, anim_t, BLOSSOM_PINK)
 
                     for r in Role:
@@ -1487,16 +1695,13 @@ def main():
                             reg_role_idx = r.value
 
                     if draw_styled_button(ui_font, Rectangle(cx + cw - 186, table_y + 40, 82, 34), "Save", mpos, BUTTERCUP_GREEN, text_col=OUTLINE_BLACK, font_size=14):
-                        clean_id = reg_id.strip()
                         clean_nm = reg_name.strip()
-                        if not clean_id or not clean_nm:
-                            reg_inline_error = "Error: User ID and Name cannot be empty."
-                        elif any(u.user_id.lower() == clean_id.lower() for u in system.users):
-                            reg_inline_error = f"Error: Duplicate ID '{clean_id}' already exists."
+                        if not clean_nm:
+                            reg_inline_error = "Error: Name cannot be empty."
                         else:
-                            ok, msg = system.register_user(clean_id, clean_nm, "pass123", Role(reg_role_idx))
+                            ok, msg = system.register_user(next_auto_id, clean_nm, "pass123", Role(reg_role_idx))
                             if ok:
-                                reg_id, reg_name, reg_inline_error = "", "", ""
+                                reg_name, reg_inline_error = "", ""
                                 show_register_form = False
                                 set_feedback("SUCCESS", msg)
                             else:
@@ -1510,7 +1715,57 @@ def main():
                         draw_ui_text(ui_font, reg_inline_error, cx + 16, table_y + 84, 14, TOXIC_GREEN)
                     table_y += form_h + 12
 
-                filtered_users = system.linear_search(user_search_applied) if user_search_applied else list(system.users)
+                if show_edit_form and is_admin:
+                    form_h = 112
+                    e_rect = Rectangle(cx, table_y, cw, form_h)
+                    draw_rectangle_rounded(e_rect, 0.12, 10, CARD_BG)
+                    draw_rectangle_rounded_lines(e_rect, 0.12, 10, MOJO_PURPLE)
+                    is_editing_self = (edit_user_id.lower() == current_user.user_id.lower())
+                    hdr_edit = f"Edit User: {edit_user_id}  (Self-role change locked for ADMIN)" if is_editing_self else f"Edit User: {edit_user_id}"
+                    draw_ui_text(ui_font, hdr_edit, cx + 16, table_y + 10, 16, MOJO_PURPLE)
+
+                    id_badge = Rectangle(cx + 16, table_y + 40, 145, 34)
+                    draw_rectangle_rounded(id_badge, 0.2, 8, INPUT_DARK_BG)
+                    draw_rectangle_rounded_lines(id_badge, 0.2, 8, MOJO_PURPLE)
+                    draw_ui_text(ui_font, f"ID: {edit_user_id}", cx + 30, table_y + 49, 15, TEXT_LIGHT)
+
+                    enm_box = Rectangle(cx + 172, table_y + 40, 210, 34)
+                    if is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and check_collision_point_rec(mpos, enm_box):
+                        active_box = 33
+                    edit_name = handle_login_field(ui_font, enm_box, edit_name, "Username", 24, active_box == 33, False, anim_t, MOJO_PURPLE)
+
+                    for r in Role:
+                        rb = Rectangle(cx + 394 + r.value * 94, table_y + 40, 88, 34)
+                        is_r = (edit_role_idx == r.value)
+                        role_disabled = is_editing_self and (r != Role.ADMIN)
+                        if draw_styled_button(ui_font, rb, r.name[:7], mpos, role_theme_color(r) if is_r else CARD_ALT_BG, border_col=role_theme_color(r), text_col=OUTLINE_BLACK if (is_r and r == Role.EMPLOYEE) else WHITE, font_size=13, disabled=role_disabled):
+                            edit_role_idx = r.value
+
+                    if draw_styled_button(ui_font, Rectangle(cx + cw - 186, table_y + 40, 82, 34), "Save", mpos, BUTTERCUP_GREEN, text_col=OUTLINE_BLACK, font_size=14):
+                        idx_match = next((i for i, u in enumerate(system.users) if u.user_id == edit_user_id), None)
+                        if idx_match is None:
+                            edit_inline_error = "Error: User no longer exists."
+                        else:
+                            ok, msg = system.edit_user(idx_match, edit_name, Role(edit_role_idx), actor=current_user)
+                            if ok:
+                                show_edit_form = False
+                                edit_inline_error = ""
+                                set_feedback("SUCCESS", msg)
+                            else:
+                                edit_inline_error = msg
+
+                    if draw_styled_button(ui_font, Rectangle(cx + cw - 96, table_y + 40, 82, 34), "Cancel", mpos, MOJO_PURPLE, font_size=14):
+                        show_edit_form = False
+                        edit_inline_error = ""
+
+                    if edit_inline_error:
+                        draw_ui_text(ui_font, edit_inline_error, cx + 16, table_y + 84, 14, TOXIC_GREEN)
+                    elif is_editing_self:
+                        draw_ui_text(ui_font, "Security policy: Admin cannot change their own role.", cx + 16, table_y + 84, 14, BUBBLES_BLUE)
+                    table_y += form_h + 12
+
+                live_query = user_search_input.strip()
+                filtered_users = system.linear_search(live_query) if live_query else list(system.users)
                 tbl_h = (720 - STATUS_H - 12) - table_y
                 draw_rectangle_rounded(Rectangle(cx, table_y, cw, tbl_h), 0.06, 12, CARD_BG)
                 draw_rectangle_rounded_lines(Rectangle(cx, table_y, cw, tbl_h), 0.06, 12, CARD_BORDER)
@@ -1754,14 +2009,14 @@ def main():
             # ================= TAB 6: ALERTS =================
             elif current_screen == Screen.ALERTS:
                 is_admin = (current_user.role == Role.ADMIN)
-                flagged_users = [u for u in system.users if u.failed_attempts >= threshold]
+                flagged_alerts = system.get_sorted_flagged_users(threshold)
 
                 hdr_box = Rectangle(cx, cy, cw, 64)
                 draw_rectangle_rounded(hdr_box, 0.16, 12, CARD_BG)
                 draw_rectangle_rounded_lines(hdr_box, 0.16, 12, MOJO_PURPLE)
                 draw_icon_crown_m(cx + 34, cy + 32, 16, MOJO_PURPLE, TOXIC_GREEN)
                 draw_ui_text(ui_font, "Security Alerts & Flagged Accounts", cx + 64, cy + 12, 20, WHITE)
-                draw_ui_text(ui_font, f"Rule Policy: Flag at {threshold}+ denied attempts", cx + 64, cy + 38, 14, TOXIC_GREEN)
+                draw_ui_text(ui_font, f"Rule Policy: Flag at {threshold}+ denied attempts (sorted by C++ severity)", cx + 64, cy + 38, 14, TOXIC_GREEN)
 
                 if draw_styled_button(ui_font, Rectangle(cx + cw - 205, cy + 13, 188, 38), "Reset Attempts", mpos, BUTTERCUP_GREEN, text_col=OUTLINE_BLACK, font_size=15, disabled=not is_admin):
                     for u in system.users:
@@ -1771,20 +2026,20 @@ def main():
                     set_feedback("SUCCESS", "ADMIN reset all user failed-attempt counters to 0.")
 
                 list_y = cy + 78
-                if not flagged_users:
+                if not flagged_alerts:
                     ok_box = Rectangle(cx, list_y, cw, 110)
                     draw_rectangle_rounded(ok_box, 0.12, 12, CARD_BG)
                     draw_rectangle_rounded_lines(ok_box, 0.12, 12, BUTTERCUP_GREEN)
                     draw_icon_bolt(cx + 38, list_y + 55, 18, BUTTERCUP_GREEN)
                     draw_ui_text(ui_font, f"All clear! No accounts have reached {threshold}+ denied attempts.", cx + 72, list_y + 44, 18, BUTTERCUP_GREEN)
                 else:
-                    for idx, u in enumerate(flagged_users[:8]):
+                    for idx, (u, sev_lbl) in enumerate(flagged_alerts[:8]):
                         ay = list_y + idx * 62
                         a_rect = Rectangle(cx, ay, cw, 52)
                         draw_rectangle_rounded(a_rect, 0.16, 10, CARD_BG)
-                        draw_rectangle_rounded_lines(a_rect, 0.16, 10, TOXIC_GREEN)
+                        draw_rectangle_rounded_lines(a_rect, 0.16, 10, BLOSSOM_PINK if sev_lbl == "CRITICAL" else TOXIC_GREEN)
                         draw_icon_crown_m(cx + 30, ay + 26, 14, MOJO_PURPLE, TOXIC_GREEN)
-                        draw_ui_text(ui_font, f"{u.user_id}  -  {u.username}  ({u.role.name})", cx + 58, ay + 16, 17, WHITE)
+                        draw_ui_text(ui_font, f"[{sev_lbl}]  {u.user_id}  -  {u.username}  ({u.role.name})", cx + 58, ay + 16, 17, WHITE)
 
                         pill = Rectangle(cx + cw - 220, ay + 11, 200, 30)
                         draw_rectangle_rounded(pill, 0.45, 8, MOJO_PURPLE)
@@ -1793,9 +2048,10 @@ def main():
             # ================= TAB 7: REPORTS =================
             elif current_screen == Screen.REPORTS:
                 if draw_styled_button(ui_font, Rectangle(cx, cy, 260, 44), "Generate Security Report", mpos, BLOSSOM_PINK, border_col=WHITE, font_size=16):
-                    system.export_security_report()
-                    report_saved_notice = "Saved to security_report.txt"
-                    set_feedback("SUCCESS", "Saved to security_report.txt")
+                    export_msg = system.export_security_report()
+                    report_saved_notice = export_msg
+                    report_scroll_offset = 0
+                    set_feedback("SUCCESS", export_msg)
 
                 if report_saved_notice:
                     draw_ui_text(ui_font, report_saved_notice, cx + 280, cy + 13, 17, BUTTERCUP_GREEN)
@@ -1804,13 +2060,17 @@ def main():
                 prev_h = (720 - STATUS_H - 12) - prev_y
                 draw_rectangle_rounded(Rectangle(cx, prev_y, cw, prev_h), 0.06, 12, CARD_BG)
                 draw_rectangle_rounded_lines(Rectangle(cx, prev_y, cw, prev_h), 0.06, 12, BUBBLES_BLUE)
-                draw_ui_text(ui_font, "Report Preview (security_report.txt)", cx + 20, prev_y + 14, 17, BUBBLES_BLUE)
+                draw_ui_text(ui_font, "Report Preview (data/security_report.txt - C++ 6-Section Output)", cx + 20, prev_y + 14, 17, BUBBLES_BLUE)
                 draw_line(int(cx + 16), int(prev_y + 42), int(cx + cw - 16), int(prev_y + 42), CARD_BORDER)
 
-                rep_lines = build_security_report_lines(system)
-                for idx, line in enumerate(rep_lines[:15]):
-                    col_l = TOXIC_GREEN if "!" in line else (BLOSSOM_PINK if "===" in line else TEXT_LIGHT)
-                    draw_ui_text(ui_font, line, cx + 22, prev_y + 52 + idx * 27, 15, col_l)
+                rep_lines = system.get_security_report_preview_lines()
+                max_rep_rows = max(1, int((prev_h - 58) // 24))
+                rep_wheel = int(get_mouse_wheel_move())
+                if rep_wheel != 0:
+                    report_scroll_offset = max(0, min(max(0, len(rep_lines) - max_rep_rows), report_scroll_offset - rep_wheel))
+                for idx, line in enumerate(rep_lines[report_scroll_offset:report_scroll_offset + max_rep_rows]):
+                    col_l = TOXIC_GREEN if ("LOCKED" in line or "CRITICAL" in line) else (BLOSSOM_PINK if ("===" in line or line.startswith("[")) else TEXT_LIGHT)
+                    draw_ui_text(ui_font, line[:96], cx + 22, prev_y + 50 + idx * 24, 14, col_l)
 
             # ================= TAB 8: HELP / ABOUT =================
             elif current_screen == Screen.ABOUT:
