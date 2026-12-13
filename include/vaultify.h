@@ -195,4 +195,100 @@ bool writeSecurityReport(
     const std::string& filename
 );
 
+// ===== MEMBER 3 PROTOTYPES =====
+
+// Purpose: Process requests and update user failure counts.
+// Inputs: requests, users, permission matrix.
+// Result: Number of unknown-user requests skipped.
+int processRequests(
+    std::vector<AccessRequest>& requests,
+    std::vector<User>& users,
+    const int matrix[][NUM_RESOURCES]
+);
+
+// Purpose: Count denied requests for each resource.
+// Inputs: requests, deniedCounts array, array size.
+// Result: Updates the deniedCounts array.
+void countDeniedPerResource(
+    const std::vector<AccessRequest>& requests,
+    int deniedCounts[],
+    int arraySize
+);
+
+// Purpose: Detect repeated denials within a time window.
+// Inputs: requests, rule, alerts.
+// Result: Adds an alert when the rule is triggered.
+void detectRepeatedDenials(
+    const std::vector<AccessRequest>& requests,
+    const Rule& rule,
+    std::vector<Alert>& alerts
+);
+
+// Purpose: Detect privilege probing across different resources.
+// Inputs: requests, rule, alerts.
+// Result: Adds an alert when the rule is triggered.
+void detectPrivilegeProbing(
+    const std::vector<AccessRequest>& requests,
+    const Rule& rule,
+    std::vector<Alert>& alerts
+);
+
+// Purpose: Detect sensitive resource access during off-hours.
+// Inputs: requests, rule, alerts.
+// Result: Adds an alert when the rule is triggered.
+void detectOffHours(
+    const std::vector<AccessRequest>& requests,
+    const Rule& rule,
+    std::vector<Alert>& alerts
+);
+
+// Purpose: Add an alert if one does not already exist for this user and rule.
+// Inputs: alerts, rule name, user ID, severity, time, reason.
+// Result: True if an alert was added.
+bool addAlert(
+    std::vector<Alert>& alerts,
+    const std::string& ruleName,
+    int userId,
+    Severity severity,
+    int time,
+    const std::string& reason
+);
+
+// Purpose: Clear alerts and execute all loaded detection rules.
+// Inputs: requests, rules, alerts.
+// Result: Number of alerts generated.
+int runDetection(
+    const std::vector<AccessRequest>& requests,
+    const std::vector<Rule>& rules,
+    std::vector<Alert>& alerts
+);
+
+// Purpose: Calculate risk scores using alert severity.
+// Inputs: alerts, users.
+// Result: Updates each user's risk score.
+void calculateRiskScores(
+    const std::vector<Alert>& alerts,
+    std::vector<User>& users
+);
+
+// Purpose: Build the sorted list of locked user IDs.
+// Inputs: users, lockedIds.
+// Result: Updates lockedIds in ascending order.
+void buildLockedList(
+    const std::vector<User>& users,
+    std::vector<int>& lockedIds
+);
+
+// Purpose: Calculate requests per resource and time block.
+// Inputs: requests, heatmap, row count, column count.
+// Result: Updates the 2-D heatmap.
+void buildHeatmap(
+    const std::vector<AccessRequest>& requests,
+    int heatmap[][NUM_TIME_BLOCKS],
+    int numRows,
+    int numCols
+);
+
+
+
 #endif
