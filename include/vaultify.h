@@ -57,6 +57,22 @@ struct Rule {
     Severity severity;
 };
 
+// ===== MEMBER 1 PROTOTYPES =====
+
+std::string trimSpaces(const std::string& text);
+bool isValidInteger(const std::string& text, int minVal, int maxVal, int& result);
+bool isValidText(const std::string& text, int maxLen, std::string& result);
+bool readInteger(const std::string& prompt, int minVal, int maxVal, int& result);
+bool readNonEmptyText(const std::string& prompt, int maxLen, std::string& result);
+bool parseTimeToSeconds(const std::string& timeStr, int& secondsOut);
+int splitLine(const std::string& line, std::string fields[], int maxFields);
+
+int loadUsers(const std::string& filename, std::vector<User>& users);
+int loadPermissions(const std::string& filename, int matrix[NUM_ROLES][NUM_RESOURCES], int numRoles, int numResources);
+int loadRequests(const std::string& filename, std::vector<AccessRequest>& requests);
+int loadRules(const std::string& filename, std::vector<Rule>& rules);
+bool saveLockedUsers(const std::string& filename, const std::vector<int>& lockedIds);
+
 // ===== MEMBER 2 PROTOTYPES =====
 
 // Purpose: Convert text to a Role enum.
@@ -108,8 +124,6 @@ void handleCheckAccess(std::vector<User>& users, const int matrix[][NUM_RESOURCE
 // Inputs: filename (const std::string&), requests (const std::vector<AccessRequest>&).
 // Result: true if written successfully, false on error.
 bool saveAccessHistory(const std::string& filename, const std::vector<AccessRequest>& requests);
-
-// ===== MEMBER 3 PROTOTYPES =====
 
 // ===== MEMBER 4 PROTOTYPES =====
 
