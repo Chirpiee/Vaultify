@@ -11,58 +11,17 @@ Design decisions for how Vaultify looks, behaves and decides. Exact formats and 
 3. **Simple and checkable.** Rules are simple enough to calculate by hand and compare with program output.
 4. **Least privilege by default.** Anything not explicitly allowed is denied.
 
-## 2. Console Interface
+## 2. Graphical User Interface (GUI)
 
-**Main menu**
+Vaultify uses a desktop GUI (`main.py` + `backend.py`) organized around the 11 core operations:
+- **Navigation & Panels:** Sidebar/navigation views for Data Loading, User Management, Access Check, Threat Detection, Risk & Locked Users, Search/Sort, Heatmap, and Report Export.
+- **Feedback Banners:** Validation errors, skipped-line summaries, and access decisions are surfaced directly in on-screen notification banners and status logs rather than terminal-only output.
 
-```
-========================================
-        VAULTIFY - ACCESS CONTROL
-========================================
- 1. Load data
- 2. Register user
- 3. Change user role
- 4. Check access
- 5. Process requests and detect
- 6. Risk scores and locked users
- 7. Search
- 8. Sort users
- 9. Access heatmap
-10. Export security report
-11. Exit
-Enter your choice (1-11):
-```
+## 3. Input Validation Design (GUI + C++ Parity)
 
-Conventions:
-
-- Prompts always show the allowed range.
-- Errors start with a clear phrase, for example "Invalid input." followed by what is expected.
-- Section headers use a line of `=` characters.
-- Tables use aligned columns with a header row and a separator row.
-
-## 3. Input Validation Design
-
-All keyboard input goes through two functions: `readInteger` and `readNonEmptyText`.
-
-Checks in order for `readInteger`:
-
-1. Read the whole line (`getline`). If reading fails, report end of input.
-2. Trim spaces.
-3. Reject empty.
-4. Reject longer than the maximum length.
-5. Reject any non-digit character.
-6. Convert digit by digit, rejecting overflow.
-7. Reject outside the minimum and maximum.
-8. On any rejection, print a message and ask again.
-
-| Input | Result |
-|-------|--------|
-| `5` | accepted |
-| `  5  ` | accepted as 5 |
-| `abc`, `5abc`, `3.5`, `-1`, `2 5` | rejected |
-| empty | rejected |
-| `99999999999999999999` | rejected |
-| `0` or `12` at a 1 to 11 prompt | rejected as out of range |
+All text entered into GUI input fields is validated before state mutation or file writing:
+1. **String-first validation:** GUI input fields pass raw strings to pure validation functions (`trimSpaces`, integer range validation, non-empty/no-comma text validation, `parseTimeToSeconds`, `splitLine`).
+2. **CLI-compatible wrappers:** `readInteger` and `readNonEmptyText` in `src/validation.cpp` reuse those exact same string-validation helpers so both GUI inputs and standalone C++ console tests enforce identical rules.|
 
 ## 4. Permission Design
 
@@ -171,4 +130,4 @@ A report with no alerts still contains every section, with the alert section emp
 
 ## 11. Out of Scope for Design
 
-No colours, no screen clearing with `system()`, no sound, no GUI. Keep the output plain text.
+C++ backend modules remain strictly standard-library procedural C++ (no C++ GUI libraries, no classes/objects, no system() calls).

@@ -23,7 +23,7 @@ const int POINTS_HIGH = 5;
 const int POINTS_CRITICAL = 10;
 
 enum Role { ADMIN, MANAGER, EMPLOYEE, GUEST };
-enum Resource {PUBLIC_NOTICES, GENERAL_DOCS, EMPLOYEE_RECORDS, FINANCIAL_REPORTS, SYSTEM_SETTINGS };
+enum Resource { PUBLIC_NOTICES, GENERAL_DOCS, EMPLOYEE_RECORDS, FINANCIAL_REPORTS, SYSTEM_SETTINGS };
 enum Decision { GRANTED, DENIED };
 enum Severity { LOW, MEDIUM, HIGH, CRITICAL };
 
@@ -56,8 +56,6 @@ struct Rule {
     int secondNumber;
     Severity severity;
 };
-
-// ===== MEMBER 1 PROTOTYPES =====
 
 // ===== MEMBER 2 PROTOTYPES =====
 

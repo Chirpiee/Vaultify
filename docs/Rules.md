@@ -7,19 +7,15 @@ Rules every member follows. If a rule must change, the group decides and this fi
 ## 1. Academic Integrity
 
 1. **Your own work.** Sharing code with another group counts as copying, and all concerned students receive zero.
-2. **AI rule.** AI may be used to understand a concept or an error message. AI must not write project code. The viva checks that you can explain every line you submit, and code you cannot explain scores zero for that part.
-3. **Declare AI use.** Write what you asked and for what purpose in `docs/ai_use.md`. This becomes the AI-use declaration in the report.
 4. **Everyone explains their own code** in the individual viva. A part you cannot explain can lose its marks even if it works.
 
 ## 2. Allowed and Not Allowed
 
-| Allowed | Not allowed |
-|---------|-------------|
-| C++ standard library | External libraries |
-| `vector`, `string`, `fstream`, `iostream`, `iomanip`, `cstdlib` where needed | `system()`, sockets, networking functions |
-| Fictional data in files | Real credentials, real personal data, real IP addresses |
-| `rand()` and `srand()` with a fixed seed (if used) | Classes and objects |
-| Your own search and sort | Library `sort`, `find`, `binary_search` |
+| Layer | Allowed | Not allowed |
+|-------|---------|-------------|
+| **Frontend GUI (`main.py`, `backend.py`)** | Approved Python GUI libraries (`pyray`, `Pillow`) for rendering and user interaction | Hardcoding security logic in Python that bypasses C++ backend rules |
+| **Backend (`include/`, `src/*.cpp`)** | C++ standard library (`vector`, `string`, `fstream`, `iostream`, `iomanip`, `sstream`) | C++ classes/objects, `system()`, sockets, external C++ libraries, `std::sort` / `std::find` / `std::binary_search` |
+| **Data (`data/`)** | Fictional names, IDs, and test logs | Real credentials, real personal data, real IP addresses |
 
 Do not use the documentation IP ranges `192.0.2.x`, `198.51.100.x`, `203.0.113.x` or private ranges such as `10.x.x.x` in sample data. Vaultify has no IP addresses anyway.
 
