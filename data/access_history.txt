@@ -1,3 +1,11 @@
 2026-12-11 19:52:29 | mayor | LabProjects | DENIED
 2026-12-11 19:52:36 | fuzzy | PublicLobby | GRANTED
 2026-12-11 23:55:07 | professor | ServerRoom | GRANTED
+2026-12-14 15:11:34 | TestUser | ServerRoom | DENIED
+2026-12-14 15:39:08 | Mr Bean | PublicLobby | GRANTED | U1000
+2026-12-14 15:39:10 | Mr Bean | LabProjects | GRANTED | U1000
+2026-12-14 15:39:13 | Mr Bean | HRRecords | DENIED | U1000
+2026-12-14 15:39:17 | Mr Bean | FinanceVault | DENIED | U1000
+2026-12-14 15:39:19 | Mr Bean | ServerRoom | DENIED | U1000
+2026-12-14 15:40:32 | Mr Bean | ServerRoom | DENIED | U1000
+2026-12-14 15:40:45 | buttercup | FinanceVault | DENIED | U003

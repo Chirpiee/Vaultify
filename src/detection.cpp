@@ -81,7 +81,7 @@ void detectRepeatedDenials(
 
         int deniedCount = 0;
 
-        for (std::size_t j = 0; j < requests.size(); j++) {
+        for (std::size_t j = 0; j <= i; j++) {
 
             if (requests[j].userId == requests[i].userId &&
                 requests[j].decision == DENIED &&
@@ -123,7 +123,7 @@ void detectPrivilegeProbing(
         bool resourcesSeen[NUM_RESOURCES] = {false};
         int differentResources = 0;
 
-        for (std::size_t j = 0; j < requests.size(); j++) {
+        for (std::size_t j = 0; j <= i; j++) {
 
             if (requests[j].userId == requests[i].userId &&
                 requests[j].decision == DENIED &&

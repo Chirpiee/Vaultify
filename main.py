@@ -3,7 +3,14 @@ import math
 import random
 from PIL import Image as PILImage, ImageDraw, ImageFilter
 from pyray import *
-from backend import VaultifySystem, Role, Screen, User, caesar_decrypt, caesar_encrypt
+from ui_runtime import Viewport, WindowTasks
+from backend import STANDARD, SEVERITIES, LOCK_THRESHOLD, AccessRecord, VaultifySystem, Role, Screen, User, atomic_write
+
+DEMO_HISTORY = [
+    AccessRecord("09:10:00", "mayor", "LabProjects", False, "U006"),
+    AccessRecord("09:12:00", "fuzzy", "PublicLobby", True, "U009"),
+    AccessRecord("09:15:00", "professor", "ServerRoom", True, "U005"),
+]
 
 # Named Color Constants (4-tuples compatible with all pyray versions)
 HEART_BAND_1     = (218, 22, 46, 255)
@@ -40,13 +47,6 @@ RAINBOW_COLS = [
     (165, 85, 255, 255),
 ]
 
-DEFAULT_RESOURCES = [
-    "Employee Records",
-    "Financial Reports",
-    "System Settings",
-    "General Documents",
-]
-
 # Sidebar navigation metadata (role-filtered in UI to demonstrate RBAC)
 SIDEBAR_TABS = [
     (Screen.DASHBOARD,         "dashboard", "Dashboard",         [Role.ADMIN, Role.MANAGER, Role.EMPLOYEE, Role.GUEST]),
@@ -56,6 +56,9 @@ SIDEBAR_TABS = [
     (Screen.ACCESS_HISTORY,    "history",   "Access History",    [Role.ADMIN, Role.MANAGER]),
     (Screen.ALERTS,            "crown",     "Alerts",            [Role.ADMIN, Role.MANAGER]),
     (Screen.REPORTS,           "report",    "Reports",           [Role.ADMIN, Role.MANAGER]),
+    (Screen.LOAD_DATA,         "report",    "Data Files",        [Role.ADMIN, Role.MANAGER]),
+    (Screen.PROCESS_REQUESTS,  "history",   "Process Requests",  [Role.ADMIN, Role.MANAGER]),
+    (Screen.HEATMAP,           "grid",      "Heatmap",           [Role.ADMIN, Role.MANAGER]),
     (Screen.ABOUT,             "help",      "Help / About",      [Role.ADMIN, Role.MANAGER, Role.EMPLOYEE, Role.GUEST]),
 ]
 
@@ -203,6 +206,8 @@ def handle_login_field(
     shown = ("*" * len(value)) if is_password else value
     tx = rect.x + 14
     ty = rect.y + (rect.height - 18) / 2
+    while shown and measure_text_ex(font, shown, 18, 1.0).x > rect.width - 32:
+        shown = shown[1:]
     if shown:
         draw_ui_text(font, shown, tx, ty, 18, TEXT_LIGHT)
     elif not is_focused:
@@ -337,6 +342,13 @@ def prepare_character_sprites() -> dict[str, Texture2D]:
     assets_dir = os.path.join(BASE_DIR, "assets")
     os.makedirs(assets_dir, exist_ok=True)
     sprites: dict[str, Texture2D] = {}
+    cached = {key: os.path.join(assets_dir, f"v10_sprite_{key}.png")
+              for key in ("bubbles", "blossom", "buttercup", "mojo")}
+    if all(os.path.isfile(path) for path in cached.values()):
+        for key, path in cached.items():
+            sprites[key] = load_texture(path)
+            set_texture_filter(sprites[key], TEXTURE_FILTER_BILINEAR)
+        return sprites
 
     ppg_path = _find_asset("ppg") or _find_asset("pp")
     mojo_path = _find_asset("mojo")
@@ -473,7 +485,7 @@ def draw_cartoon_beam_trail(start_x: float, start_y: float, end_x: float, end_y:
         if sp_alpha > 4:
             draw_sparkle_4pt(sx, sy, 4.5 + 3.5 * (i / 7.0), with_alpha(inner_glow, sp_alpha))
 
-def draw_sprite_key(sprites: dict[str, Texture2D], key: str, cx: int, cy: int, size: int, tint=WHITE):
+def draw_sprite_key(sprites: dict[str, Texture2D], key: str, cx: int, cy: int, size: int, tint=WHITE, tilt=0):
     """Draws a character sprite centered at (cx, cy) with proportional body scale across all 4 characters."""
     tex = sprites.get(key)
     if tex and tex.id > 0:
@@ -487,8 +499,218 @@ def draw_sprite_key(sprites: dict[str, Texture2D], key: str, cx: int, cy: int, s
         draw_h = size * scale_comp
         draw_w = draw_h * aspect
         src = Rectangle(0, 0, float(tex.width), float(tex.height))
-        dst = Rectangle(cx - draw_w / 2, cy - draw_h / 2, draw_w, draw_h)
-        draw_texture_pro(tex, src, dst, Vector2(0, 0), 0.0, tint)
+        dst = Rectangle(cx, cy, draw_w, draw_h)
+        draw_texture_pro(tex, src, dst, Vector2(draw_w / 2, draw_h / 2), tilt, tint)
+
+
+def draw_empty(font, sprites, t, x, y, width, height, message, title="No data yet"):
+    """Stagger the four existing sprites in a floating wave above the message."""
+    mid = x + width / 2
+    size = min(38, width / 15, max(12, (height - 86) / 4.2))
+    center = y + height / 2 - 34
+    colors = (BUBBLES_BLUE, BLOSSOM_PINK, BUTTERCUP_GREEN, MOJO_PURPLE)
+    for i, key in enumerate(("bubbles", "blossom", "buttercup", "mojo")):
+        phase = 2.5 * t - i * 0.88
+        rise = math.sin(phase)
+        px = mid + (i - 1.5) * size * 3.18 + math.cos(phase) * size * .13
+        py = center - rise * size * .25
+        draw_ellipse(int(px), int(center + size * 1.53), size * (.62 - rise * .11),
+                     size * .105, with_alpha(colors[i], 100 - rise * 36))
+        draw_sprite_key(sprites, key, px, py, size, tilt=5 * math.cos(phase))
+        draw_sparkle_4pt(px - size * 1.32, py - size * .73, size * (.14 + .07 * rise), colors[i])
+    baseline = center + size * 1.65 + 6
+    for line, top, fs, col in [(title, baseline, 21, TEXT_LIGHT), (message, baseline + 29, 15, TEXT_MUTED)]:
+        while fs > 11 and measure_text_ex(font, line, fs, 1).x > width - 20:
+            fs -= 1
+        draw_ui_text(font, line, mid - measure_text_ex(font, line, fs, 1).x / 2, top, fs, col)
+
+
+def draw_skeleton(font, label, t, x=270, y=88, width=986, sprites=None):
+    draw_ui_text(font, label, x, y, 21, TEXT_LIGHT)
+    for i in range(3):
+        left = x + i * (width + 14) / 3
+        draw_rectangle_rounded(Rectangle(left, y + 50, (width - 28)/3, 108), .18, 10, CARD_BG)
+        for j, length in enumerate((.12, .2)):
+            glow = 65 + 35 * math.sin(t * 4 - i * .7 - j * .3)
+            draw_rectangle_rounded(Rectangle(left + 18, y + 73 + 36*j, width * length, 17),
+                                   .7, 8, with_alpha(BUBBLES_BLUE, glow))
+    draw_rectangle_rounded(Rectangle(x, y + 178, width, 338), .07, 10, CARD_BG)
+    for row in range(7):
+        for col, (left, length) in enumerate(((.03,.12),(.21,.23),(.52,.20),(.82,.13))):
+            glow = 50 + 26 * math.sin(t * 4 - row * .42 - col * .8)
+            draw_rectangle_rounded(Rectangle(x + width * left, y + 202 + 44*row, width * length, 16),
+                                   .8, 8, with_alpha(TEXT_MUTED, glow))
+    if sprites is not None:
+        card_w = min(560, width - 40)
+        card_h = 228
+        cx0 = x + (width - card_w) / 2.0
+        cy0 = y + 225
+        draw_rectangle_rounded(Rectangle(cx0, cy0, card_w, card_h), 0.12, 14, with_alpha(VIOLET_DARK, 240))
+        draw_rectangle_rounded_lines(Rectangle(cx0, cy0, card_w, card_h), 0.12, 14, BUBBLES_BLUE)
+        mid_x = cx0 + card_w / 2.0
+        sprite_y = cy0 + 82
+        colors = (BUBBLES_BLUE, BLOSSOM_PINK, BUTTERCUP_GREEN, MOJO_PURPLE)
+        for i, key in enumerate(("bubbles", "blossom", "buttercup", "mojo")):
+            phase = t * 5.2 - i * 0.9
+            px = mid_x + (i - 1.5) * 108 + math.cos(phase) * 7.0
+            py = sprite_y - math.sin(phase) * 11.0
+            draw_circle(int(px), int(py), 34, with_alpha(colors[i], 38))
+            draw_sprite_key(sprites, key, int(px), int(py), 32, tilt=7 * math.cos(phase))
+            draw_sparkle_4pt(px - 34, py - 22, 4.5 + 2.0 * math.sin(phase), colors[i])
+        dots = "." * (int(t * 3.0) % 4)
+        status = f"{label}{dots}"
+        stw = measure_text_ex(font, status, 18, 1.0).x
+        draw_ui_text(font, status, mid_x - stw / 2.0, cy0 + 148, 18, TEXT_LIGHT)
+        bar_w = card_w - 84
+        bar_x = cx0 + 42
+        bar_y = cy0 + 184
+        draw_rectangle_rounded(Rectangle(bar_x, bar_y, bar_w, 12), 0.5, 8, CARD_ALT_BG)
+        sweep = ((t * 1.15) % 1.0)
+        fill_w = bar_w * 0.34
+        fill_x = bar_x + sweep * (bar_w - fill_w)
+        draw_rectangle_rounded(Rectangle(fill_x, bar_y, fill_w, 12), 0.5, 8, BLOSSOM_PINK)
+
+
+def draw_character_scan_overlay(font, sprites, label, mode, progress, t, x, y, width, height, role_key=None):
+    """Renders a translucent cyber scanning/loading HUD featuring Vaultify's characters."""
+    p = max(0.0, min(1.0, progress))
+    fade_in = min(1.0, p / 0.14) if p < 0.14 else 1.0
+    fade_out = min(1.0, (1.0 - p) / 0.22) if p > 0.78 else 1.0
+    fade = max(0.0, min(fade_in, fade_out))
+    if fade <= 0.02:
+        return
+    eased = 1.0 - (1.0 - min(1.0, p / 0.85)) ** 2
+
+    if mode == "check":
+        check_fade = min(1.0, (1.0 - p) / 0.22) if p > 0.78 else 1.0
+        draw_rectangle_rounded(Rectangle(x, y, width, height), 0.12, 14, with_alpha(VIOLET_DARK, int(252 * check_fade)))
+        draw_rectangle_rounded_lines(Rectangle(x, y, width, height), 0.12, 14, with_alpha(BUBBLES_BLUE, int(255 * check_fade)))
+        mid_x = x + width / 2.0
+        mid_y = y + height / 2.0 - 16
+        skey = role_key or "blossom"
+        accent = {
+            "blossom": BLOSSOM_PINK,
+            "bubbles": BUBBLES_BLUE,
+            "buttercup": BUTTERCUP_GREEN,
+            "mojo": MOJO_PURPLE,
+        }.get(skey, BUBBLES_BLUE)
+        ring_r = 46.0 + 4.0 * math.sin(t * 10.0)
+        draw_circle(int(mid_x), int(mid_y), ring_r, with_alpha(accent, int(48 * check_fade)))
+        draw_circle_lines(int(mid_x), int(mid_y), ring_r + 8, with_alpha(BUBBLES_BLUE, int(235 * check_fade)))
+        draw_circle_lines(int(mid_x), int(mid_y), ring_r + 16, with_alpha(accent, int(165 * check_fade)))
+        for k in range(4):
+            ang = t * 4.5 + k * (math.pi / 2.0)
+            p1 = Vector2(mid_x + math.cos(ang) * (ring_r + 2), mid_y + math.sin(ang) * (ring_r + 2))
+            p2 = Vector2(mid_x + math.cos(ang) * (ring_r + 18), mid_y + math.sin(ang) * (ring_r + 18))
+            draw_line_ex(p1, p2, 2.5, with_alpha(TOXIC_GREEN, int(235 * check_fade)))
+        scan_y = (mid_y - 42) + ((t * 140.0) % 84.0)
+        draw_line_ex(Vector2(mid_x - 62, scan_y), Vector2(mid_x + 62, scan_y), 2.5, with_alpha(TOXIC_GREEN, int(220 * check_fade)))
+        draw_sprite_key(sprites, skey, int(mid_x), int(mid_y + math.sin(t * 9.0) * 4.0), 34, tint=with_alpha(WHITE, int(255 * check_fade)))
+        ttl = label.upper()
+        tw = measure_text_ex(font, ttl, 16, 1.4).x
+        draw_ui_text(font, ttl, mid_x - tw / 2.0, y + height - 62, 16, with_alpha(BUBBLES_BLUE, int(255 * check_fade)), spacing=1.4)
+        bar_w = min(280.0, width - 64.0)
+        bar_x = mid_x - bar_w / 2.0
+        bar_y = y + height - 34
+        draw_rectangle_rounded(Rectangle(bar_x, bar_y, bar_w, 10), 0.5, 8, with_alpha(CARD_ALT_BG, int(235 * check_fade)))
+        draw_rectangle_rounded(Rectangle(bar_x, bar_y, max(12.0, bar_w * eased), 10), 0.5, 8, with_alpha(accent, int(250 * check_fade)))
+        return
+
+    draw_rectangle_rounded(Rectangle(x, y, width, height), 0.04, 10, with_alpha(VIOLET_DARK, int(195 * fade)))
+    card_w = min(680.0 if mode == "scan" else 560.0, width - 36.0)
+    card_h = 336.0 if mode == "scan" else 238.0
+    cx0 = x + (width - card_w) / 2.0
+    cy0 = y + (height - card_h) / 2.0
+    draw_rectangle_rounded(Rectangle(cx0, cy0, card_w, card_h), 0.09, 14, with_alpha(CARD_BG, int(248 * fade)))
+    draw_rectangle_rounded_lines(Rectangle(cx0, cy0, card_w, card_h), 0.09, 14, with_alpha(BUBBLES_BLUE, int(255 * fade)))
+    draw_rectangle_rounded_lines(Rectangle(cx0 + 3, cy0 + 3, card_w - 6, card_h - 6), 0.09, 14, with_alpha(BLOSSOM_PINK, int(130 * fade)))
+
+    # Subtle cyber grid & neon sweep line inside scanner viewport
+    stage_top = cy0 + 54
+    stage_h = 166.0 if mode == "scan" else 96.0
+    draw_rectangle_rounded(Rectangle(cx0 + 20, stage_top, card_w - 40, stage_h), 0.1, 10, with_alpha(VIOLET_DARK, int(210 * fade)))
+    for gx in range(int(cx0 + 44), int(cx0 + card_w - 24), 44):
+        draw_line(gx, int(stage_top + 6), gx, int(stage_top + stage_h - 6), with_alpha(BUBBLES_BLUE, int(28 * fade)))
+    for gy in range(int(stage_top + 24), int(stage_top + stage_h - 8), 28):
+        draw_line(int(cx0 + 26), gy, int(cx0 + card_w - 26), gy, with_alpha(BUBBLES_BLUE, int(28 * fade)))
+
+    sweep_u = 0.5 + 0.5 * math.sin(t * 5.0)
+    beam_x = cx0 + 30 + sweep_u * (card_w - 60)
+    draw_rectangle(int(beam_x - 16), int(stage_top + 4), 32, int(stage_h - 8), with_alpha(BUBBLES_BLUE, int(34 * fade)))
+    draw_line_ex(Vector2(beam_x, stage_top + 4), Vector2(beam_x, stage_top + stage_h - 4), 3.0, with_alpha(TOXIC_GREEN if mode == "scan" else BUBBLES_BLUE, int(225 * fade)))
+
+    # Header title + C++ badge
+    draw_ui_text(font, label, cx0 + 24, cy0 + 18, 20, with_alpha(TEXT_LIGHT, int(255 * fade)))
+    badge_txt = "CYBER SCAN" if mode == "scan" else "PROCESSING"
+    bw = measure_text_ex(font, badge_txt, 12, 1.2).x + 22
+    draw_rectangle_rounded(Rectangle(cx0 + card_w - bw - 22, cy0 + 16, bw, 24), 0.5, 8, with_alpha(BLOSSOM_PINK if mode == "scan" else MOJO_PURPLE, int(220 * fade)))
+    draw_ui_text(font, badge_txt, cx0 + card_w - bw - 11, cy0 + 22, 12, with_alpha(WHITE, int(255 * fade)), spacing=1.2)
+
+    mid_y = stage_top + stage_h / 2.0
+    if mode == "scan":
+        # Heroes patrol & radar on left/center; Mojo tracked in cyber target lock on right
+        radar_r = 22.0 + ((t * 75.0) % 58.0)
+        radar_a = int(max(0.0, 1.0 - (radar_r - 22.0) / 58.0) * 170 * fade)
+        heroes = [
+            ("bubbles",   cx0 + card_w * 0.20, mid_y + math.sin(t * 6.0) * 12.0,       BUBBLES_BLUE),
+            ("blossom",   cx0 + card_w * 0.40, mid_y + math.cos(t * 6.5) * 11.0 - 4.0, BLOSSOM_PINK),
+            ("buttercup", cx0 + card_w * 0.60, mid_y - math.sin(t * 7.0) * 12.0,       BUTTERCUP_GREEN),
+        ]
+        draw_circle_lines(int(heroes[0][1]), int(heroes[0][2]), radar_r, with_alpha(BUBBLES_BLUE, radar_a))
+        for skey, hx, hy, hcol in heroes:
+            draw_circle(int(hx), int(hy), 34, with_alpha(hcol, int(44 * fade)))
+            draw_sprite_key(sprites, skey, int(hx), int(hy), 35, tint=with_alpha(WHITE, int(255 * fade)), tilt=8 * math.cos(t * 5.0))
+            draw_sparkle_4pt(hx - 34, hy - 22, 5.0, with_alpha(hcol, int(220 * fade)))
+
+        mx = cx0 + card_w * 0.82
+        my = mid_y + math.sin(t * 7.5) * 8.0
+        draw_circle(int(mx), int(my), 42, with_alpha(MOJO_PURPLE, int(48 * fade)))
+        draw_circle_lines(int(mx), int(my), 44, with_alpha(TOXIC_GREEN, int(230 * fade)))
+        for k in range(4):
+            ang = t * 3.8 + k * (math.pi / 2.0)
+            p1 = Vector2(mx + math.cos(ang) * 34, my + math.sin(ang) * 34)
+            p2 = Vector2(mx + math.cos(ang) * 50, my + math.sin(ang) * 50)
+            draw_line_ex(p1, p2, 2.5, with_alpha(TOXIC_GREEN, int(235 * fade)))
+        draw_sprite_key(sprites, "mojo", int(mx), int(my), 36, tint=with_alpha(WHITE, int(255 * fade)), tilt=-6 * math.sin(t * 6.0))
+
+        stage_txt = (
+            "Stage 1/3: Parsing identities & access logs..." if eased < 0.34
+            else ("Stage 2/3: Evaluating 4x5 RBAC permission matrix..." if eased < 0.68
+                  else "Stage 3/3: Running C++ anomaly detection & risk scoring...")
+        )
+        draw_ui_text(font, stage_txt, cx0 + 24, stage_top + stage_h + 18, 15, with_alpha(BUBBLES_BLUE, int(245 * fade)))
+    else:
+        colors = (BUBBLES_BLUE, BLOSSOM_PINK, BUTTERCUP_GREEN, MOJO_PURPLE)
+        for i, key in enumerate(("bubbles", "blossom", "buttercup", "mojo")):
+            phase = t * 6.0 - i * 0.85
+            px = cx0 + card_w * (0.20 + i * 0.20)
+            py = mid_y - math.sin(phase) * 9.0
+            draw_circle(int(px), int(py), 26, with_alpha(colors[i], int(40 * fade)))
+            draw_sprite_key(sprites, key, int(px), int(py), 27, tint=with_alpha(WHITE, int(255 * fade)), tilt=6 * math.cos(phase))
+
+    # Progress bar + percent
+    bar_x = cx0 + 24
+    bar_w = card_w - 102
+    bar_y = cy0 + card_h - 44
+    draw_rectangle_rounded(Rectangle(bar_x, bar_y, bar_w, 16), 0.5, 8, with_alpha(CARD_ALT_BG, int(235 * fade)))
+    fill_col = BUTTERCUP_GREEN if eased > 0.92 else (BLOSSOM_PINK if mode == "scan" else BUBBLES_BLUE)
+    draw_rectangle_rounded(Rectangle(bar_x, bar_y, max(18.0, bar_w * eased), 16), 0.5, 8, with_alpha(fill_col, int(245 * fade)))
+    pct = f"{int(eased * 100):3d}%"
+    draw_ui_text(font, pct, bar_x + bar_w + 14, bar_y - 1, 16, with_alpha(TEXT_LIGHT, int(255 * fade)))
+
+
+def draw_pending_user(font, pending, t, x=270, width=986, sprites=None):
+    uid, name, role = pending
+    scale = max(1.0, width / 986.0)
+    draw_rectangle_rounded(Rectangle(x, 116, width, 75), .2, 10, CARD_BG)
+    if sprites is not None:
+        skey = {"ADMIN": "blossom", "MANAGER": "bubbles", "EMPLOYEE": "buttercup", "GUEST": "mojo"}.get(role, "blossom")
+        draw_sprite_key(sprites, skey, int(x + 760 * scale), int(152 + math.sin(t * 7.0) * 4.0), 22)
+    for offset, text, color in [(22, uid, TEXT_LIGHT), (150, name, TEXT_LIGHT),
+                                (540, role, BUBBLES_BLUE), (820, "Saving", STAR_YELLOW)]:
+        draw_ui_text(font, text, x + offset * scale, 143, 17, color)
+    for i in range(3):
+        draw_circle(int(x + 898 * scale) + i * 12, int(154 - 3 * math.sin(7*t - i)), 3, STAR_YELLOW)
 
 def generate_captcha_challenge() -> tuple[str, str, list[str]]:
     """Generates a 3x3 tile grid with 3 matching tiles of a target character."""
@@ -506,78 +728,85 @@ def generate_captcha_challenge() -> tuple[str, str, list[str]]:
 
 # ================= AUTHENTICATION HELPER (EXACT USERNAME / PASSWORD / ROLE FEEDBACK) =================
 
-def ensure_system_data_loaded(system: VaultifySystem) -> tuple[int, int, int, int]:
-    """Loads users.txt and permissions.txt reliably regardless of working directory."""
-    users_path = os.path.join(BASE_DIR, "data", "users.txt")
-    perms_path = os.path.join(BASE_DIR, "data", "permissions.txt")
-    if not os.path.exists(users_path) and os.path.exists("data/users.txt"):
-        users_path = "data/users.txt"
-    if not os.path.exists(perms_path) and os.path.exists("data/permissions.txt"):
-        perms_path = "data/permissions.txt"
-
-    ul, us = system.load_users(users_path)
-    pl, ps = system.load_permissions(perms_path)
-
-    # Fallback parser in case BOM (\ufeff) or formatting prevented loading
-    if not system.users and os.path.exists(users_path):
-        with open(users_path, "r", encoding="utf-8-sig") as f:
-            for line in f:
-                parts = [p.strip() for p in line.strip().split(",")]
-                if len(parts) == 5 and parts[3] in Role.__members__ and parts[4].isdigit():
-                    system.users.append(User(parts[0], parts[1], parts[2], Role[parts[3]], int(parts[4])))
-        ul = len(system.users)
+def ensure_system_data_loaded(system: VaultifySystem, *, persist=True) -> tuple[int, int, int, int]:
+    ul, us = system.load_users()
+    pl, ps = system.load_permissions()
+    system.load_inputs()
+    system.load_history()
+    system.load_review()
+    system.update_risk_scores(persist=persist)
     return ul, us, pl, ps
 
-def authenticate_with_detailed_errors(
-    system: VaultifySystem,
-    raw_username: str,
-    raw_password: str,
-    selected_role: Role | None,
-) -> tuple[User | None, str]:
-    """Checks username, password, and role separately so the user gets exact error feedback."""
+def reload_files(system):
+    """Stage a complete reload before replacing the active session's data."""
+    candidate = type(system)(system.data_dir)
+    try:
+        ensure_system_data_loaded(candidate, persist=False)
+    except (OSError, ValueError) as exc:
+        system.reload_errors = [f"Cannot reload files. {exc}"]
+        return system
+    problems = [msg for name, group in candidate.issues.items() if name != "requests.txt" for msg in group]
+    if not candidate.users:
+        problems.append("users.txt - no valid accounts")
+    if len(candidate.resources) != 5:
+        problems.append("permissions.txt - expected five resource rows")
+    if not candidate.requests:
+        problems.extend(candidate.issues.get("requests.txt", []))
+        problems.append("requests.txt - no valid requests")
+    if len(candidate.history) < len(system.history):
+        problems.append("access_history.txt - fewer checks than the current session")
+    if candidate.analysis_error:
+        problems.append(candidate.analysis_error)
+    if problems:
+        system.reload_errors = problems
+        return system
+    candidate.batch = system.batch
+    candidate.batch_filename = system.batch_filename
+    candidate.batch_label = system.batch_label
+    candidate.batch_skipped = system.batch_skipped
+    if "batch" in system.issues:
+        candidate.issues["batch"] = system.issues["batch"]
+    candidate.save_locks()
+    return candidate
+
+
+def file_preview(system, index, errors):
+    """Expose only display fields. Credentials must never appear in the table."""
+    if index == 0:
+        return ([(20, "ID"), (156, "Username"), (500, "Role"), (720, "Status")],
+                [(u.user_id, u.username[:30], u.role.name, "LOCKED" if u.locked else "Active")
+                 for u in system.users])
+    if index == 1:
+        return ([(20, "Resource")] + [(302 + 165 * r.value, r.name) for r in Role],
+                [(name, *("Allow" if row[i] else "Deny" for row in system.permission_matrix))
+                 for i, name in enumerate(system.resources)])
+    if index == 2:
+        names = {int(u.user_id.lstrip("U")): u.username for u in system.users}
+        ids = {int(u.user_id.lstrip("U")): u.user_id for u in system.users}
+        return ([(20, "Line"), (100, "Time"), (240, "ID"), (380, "Resource"), (655, "Registered user")],
+                [(n, time, ids.get(uid, f"U{uid:03d}"), resource, names.get(uid, "No match")) for n, time, uid, resource in system.requests])
+    if index == 3:
+        return ([(20, "Rule"), (325, "Condition"), (760, "Severity")],
+                [(rule, f"{a:02d}:00 to {b:02d}:00" if rule == "OFF_HOURS" else
+                  f"{a} {'denials' if rule == 'REPEATED_DENIALS' else 'resources'} in {b} seconds",
+                  SEVERITIES[severity]) for rule, (a, b, severity) in system.rules.items()])
+    return [(20, "File and line")], [(msg,) for msg in errors]
+
+def authenticate_with_detailed_errors(system, raw_username, raw_password, selected_role):
     if selected_role is None:
-        return None, "Please select a character role above first."
+        return None, "Select a character role first."
+    return system.authenticate(raw_username, raw_password, selected_role)
 
-    uname = raw_username.strip()
-    pwd = raw_password.strip()
+def history_rows(system, hidden, demo_hidden, mode):
+    demo = not system.history and not demo_hidden and not system.history_error
+    rows = DEMO_HISTORY if demo else system.history[hidden:]
+    return [r for r in reversed(rows) if mode == "ALL" or r.granted == (mode == "GRANTED")], demo
 
-    if not uname:
-        return None, "Wrong username: please enter your username."
-    if not pwd:
-        return None, "Wrong password: please enter your password."
-
-    if not system.users:
-        ensure_system_data_loaded(system)
-
-    # 1. Match username (case-insensitive)
-    matched_user: User | None = None
-    for u in system.users:
-        if u.username.strip().lower() == uname.lower():
-            matched_user = u
-            break
-
-    if matched_user is None:
-        return None, f"Wrong username: '{uname}' not found."
-
-    # 2. Verify password (supports Caesar-encrypted password_enc)
-    decrypted_pwd = caesar_decrypt(matched_user.password_enc.strip())
-    encrypted_input = caesar_encrypt(pwd)
-    if pwd != decrypted_pwd and encrypted_input != matched_user.password_enc.strip():
-        matched_user.failed_attempts += 1
-        if matched_user.failed_attempts >= getattr(system, "ALERT_THRESHOLD", 5):
-            matched_user.locked = True
-        try:
-            system.save_users(os.path.join(BASE_DIR, "data", "users.txt"))
-        except Exception:
-            pass
-        return None, f"Wrong password for '{matched_user.username}'."
-
-    # 3. Verify that the clicked character matches the user's role
-    if matched_user.role != selected_role:
-        expected_char = role_to_character_name(matched_user.role)
-        return None, f"Wrong role: '{matched_user.username}' is {matched_user.role.name} (click {expected_char})."
-
-    return matched_user, "Login successful."
+def access_candidates(system, actor, query):
+    query = query.strip().lower()
+    return [(i, u) for i, u in enumerate(system.users)
+            if (actor.role in (Role.ADMIN, Role.MANAGER) or u is actor)
+            and (query in u.username.lower() or query in u.user_id.lower())]
 
 # ================= CUSTOM RAYLIB VECTOR ICONS FOR DASHBOARD & TABS =================
 
@@ -712,16 +941,15 @@ def draw_styled_button(
 def get_dashboard_counts(system: VaultifySystem) -> tuple[int, int, int, int, int, list[int]]:
     threshold = getattr(system, "ALERT_THRESHOLD", 5)
     total_users = len(system.users)
-    flagged_users = sum(1 for u in system.users if u.failed_attempts >= threshold)
+    flagged_users = sum(1 for u in system.users if u.failed_attempts >= threshold or u.locked)
     safe_users = max(0, total_users - flagged_users)
 
     history = getattr(system, "history", [])
     granted_count = sum(1 for rec in history if getattr(rec, "granted", False))
     denied_from_history = sum(1 for rec in history if not getattr(rec, "granted", True))
-    denied_per_role = getattr(system, "denied_per_role", [])
-    total_denied = max(denied_from_history, sum(denied_per_role))
+    total_denied = denied_from_history
 
-    resources = getattr(system, "resources", DEFAULT_RESOURCES) or DEFAULT_RESOURCES
+    resources = system.resources
     denied_per_res = [0] * len(resources)
     for rec in history:
         if not getattr(rec, "granted", True):
@@ -731,48 +959,70 @@ def get_dashboard_counts(system: VaultifySystem) -> tuple[int, int, int, int, in
 
     return total_users, granted_count, safe_users, flagged_users, total_denied, denied_per_res
 
-def persist_permission_matrix(system: VaultifySystem) -> tuple[bool, str]:
+def persist_permission_matrix(system: VaultifySystem, draft=None) -> tuple[bool, str]:
     try:
-        resources = getattr(system, "resources", DEFAULT_RESOURCES) or DEFAULT_RESOURCES
-        target_path = os.path.join(BASE_DIR, "data", "permissions.txt")
-        os.makedirs(os.path.dirname(target_path), exist_ok=True)
-        with open(target_path, "w", encoding="utf-8") as f:
-            for c_idx, res_name in enumerate(resources):
-                vals = ",".join(str(system.permission_matrix[r.value][c_idx]) for r in Role)
-                f.write(f"{res_name},{vals}\n")
+        if len(system.resources) != 5 or system.issues.get("permissions.txt"):
+            return False, "Repair permission rows in Data Files before saving."
+        matrix = system.permission_matrix if draft is None else draft
+        rows = []
+        for c_idx, res_name in enumerate(system.resources):
+            vals = ",".join(str(matrix[r.value][c_idx]) for r in Role)
+            rows.append(f"{res_name},{vals}\n")
+        atomic_write(system.permissions_path, "".join(rows))
         return True, "Saved updated permissions to data/permissions.txt"
     except Exception as exc:
         return False, f"Failed to save permissions: {exc}"
 
-def build_security_report_lines(system: VaultifySystem) -> list[str]:
-    threshold = getattr(system, "ALERT_THRESHOLD", 5)
-    total_u, granted_c, safe_c, flagged_c, denied_c, denied_res = get_dashboard_counts(system)
-    resources = getattr(system, "resources", DEFAULT_RESOURCES) or DEFAULT_RESOURCES
-    flagged_list = [u for u in system.users if u.failed_attempts >= threshold]
+def draw_records(font, x, y, width, height, headers, rows, scroll, empty, sprites, t):
+    """Scrollable text table shared by data diagnostics, alerts and batch decisions."""
+    draw_rectangle_rounded(Rectangle(x, y, width, height), 0.06, 10, CARD_BG)
+    col_scale = max(1.0, width / 986.0)
+    scaled_headers = [(20 if offset <= 20 else offset * col_scale, title) for offset, title in headers]
+    for offset, title in scaled_headers:
+        draw_ui_text(font, title, x + offset, y + 14, 15, BUBBLES_BLUE)
+    draw_line(int(x + 14), int(y + 42), int(x + width - 14), int(y + 42), CARD_BORDER)
+    count = max(1, int((height - 78) // 34))
+    scroll = max(0, min(len(rows) - count, scroll - int(get_mouse_wheel_move())))
+    if not rows:
+        title = "All clear" if empty.startswith(("No current alerts", "No file issues")) else "No data yet"
+        draw_empty(font, sprites, t, x, y + 44, width, height - 44, empty, title)
+    for i, values in enumerate(rows[scroll:scroll + count]):
+        top = y + 50 + 34 * i
+        if i % 2:
+            draw_rectangle_rounded(Rectangle(x + 10, top - 3, width - 20, 31), 0.15, 6, CARD_ALT_BG)
+        for (offset, _), value in zip(scaled_headers, values):
+            color = TOXIC_GREEN if value in ("DENIED", "HIGH", "CRITICAL", "LOCKED") else TEXT_LIGHT
+            draw_ui_text(font, str(value), x + offset, top + 3, 15, color)
+    if rows:
+        draw_ui_text(font, f"{scroll+1}-{min(len(rows), scroll+count)} of {len(rows)}", x + 18, y + height - 24, 13, TEXT_MUTED)
+    return scroll
 
-    lines = [
-        "=== VAULTIFY SECURITY SUMMARY REPORT ===",
-        f"Total Registered Users : {total_u}",
-        f"Safe Accounts          : {safe_c}",
-        f"Flagged Accounts ({threshold}+)  : {flagged_c}",
-        f"Access Granted Total   : {granted_c}",
-        f"Access Denied Total    : {denied_c}",
-        "--- Denied Attempts by Resource (1-D Array) ---",
-    ]
-    for idx, res in enumerate(resources):
-        cnt = denied_res[idx] if idx < len(denied_res) else 0
-        lines.append(f"  * {res:<20}: {cnt}")
-    lines.append("--- Flagged High-Risk Accounts ---")
-    if not flagged_list:
-        lines.append("  None (all accounts below threshold)")
-    else:
-        for u in flagged_list:
-            lines.append(f"  ! {u.user_id} | {u.username} ({u.role.name}) - {u.failed_attempts} failed attempts")
-    return lines
 
-def main():
-    set_config_flags(FLAG_MSAA_4X_HINT)
+def draw_heatmap(font, x, y, width, data):
+    total = sum(sum(row) for row in data.heatmap)
+    peak = max(max(row) for row in data.heatmap)
+    draw_ui_text(font, f"{total} requests   /   4-hour blocks   /   Dark cells have no requests", x, y, 16, TEXT_MUTED)
+    cell_w = (width - 220) / 6
+    for j in range(6):
+        draw_ui_text(font, f"{4*j:02d}-{4*j+3:02d}", x + 220 + j * cell_w + 28, y + 48, 16, BUBBLES_BLUE)
+    for i, resource in enumerate(STANDARD):
+        top = y + 80 + i * 68
+        draw_ui_text(font, resource, x, top + 19, 15, TEXT_LIGHT)
+        for j, value in enumerate(data.heatmap[i]):
+            left = x + 220 + j * cell_w
+            fill = with_alpha(BUBBLES_BLUE, 65 + int(190 * value / peak)) if value else CARD_BG
+            draw_rectangle_rounded(Rectangle(left, top, cell_w - 8, 58), 0.24, 8, fill)
+            text_width = measure_text_ex(font, str(value), 21, 1).x
+            draw_ui_text(font, str(value), left + (cell_w - 8 - text_width)/2, top + 17, 21,
+                         OUTLINE_BLACK if value and value * 2 >= peak else TEXT_LIGHT)
+
+
+def main(tasks=None):
+    if tasks is None:
+        tasks = WindowTasks()
+    set_config_flags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE)
     init_window(1280, 720, "Vaultify - Access Control & Permission Management")
+    set_window_min_size(800, 450)
     set_target_fps(60)
     hide_cursor()
 
@@ -782,7 +1032,7 @@ def main():
 
     sprites = prepare_character_sprites()
     system = VaultifySystem()
-    u_loaded, u_skipped, p_loaded, p_skipped = ensure_system_data_loaded(system)
+
 
     app_stage = "INTRO"
     anim_t = 0.0
@@ -817,9 +1067,9 @@ def main():
     ]
 
     banner_type = "INFO"
-    banner_text = f"Loaded {u_loaded} users ({u_skipped} skipped) and {p_loaded} resource rules."
+    banner_text = ""
     banner_timer = 5.0
-    status_bar_text = f"Ready  |  Loaded {u_loaded} users, {p_loaded} permissions  |  All data is fictional"
+    status_bar_text = "Preparing Vaultify"
 
     def set_feedback(ftype: str, msg: str):
         nonlocal banner_type, banner_text, banner_timer, status_bar_text
@@ -834,7 +1084,7 @@ def main():
     selected_user_id: str | None = None
     active_sort_mode = ""
     show_register_form = False
-    reg_name = ""
+    reg_name = reg_password = edit_password = ""
     reg_role_idx = 2
     reg_inline_error = ""
     show_edit_form = False
@@ -844,7 +1094,9 @@ def main():
     edit_inline_error = ""
 
     # Check Access tab state
-    ca_user_idx = 0
+    ca_user_id = None
+    ca_query = ""
+    ca_offset = 0
     ca_res_idx = 0
     ca_result_granted: bool | None = None
     ca_result_reason = ""
@@ -852,21 +1104,158 @@ def main():
     # Access History tab state
     history_filter = "ALL"
     history_hidden_count = 0
+    demo_hidden = False
     history_scroll = 0
 
     # Reports tab state
     report_saved_notice = ""
+    report_filename = "security_report.txt"
     report_scroll_offset = 0
+    alerts_offset = file_scroll = batch_scroll = 0
+    batch_heatmap = False
+    file_view = 0
+    review_pending = False
+    matrix_draft = None
 
+    report_cache = {}
+    search_cache = None
+    pending_user = None
+    previous_page = None
+    transition = 0.0
+    scan_fx_t = 0.0
+    scan_fx_dur = 0.0
+    scan_fx_label = ""
+    scan_fx_mode = "scan"
+    scan_fx_role = None
+
+    def trigger_scan_fx(label: str, mode: str = "scan", duration: float = 0.95, role_key: str | None = None):
+        nonlocal scan_fx_t, scan_fx_dur, scan_fx_label, scan_fx_mode, scan_fx_role
+        scan_fx_t = duration
+        scan_fx_dur = duration
+        scan_fx_label = label
+        scan_fx_mode = mode
+        scan_fx_role = role_key
+
+    def finish_frame():
+        end_scissor_mode()
+        end_mode_2d()
+        end_drawing()
+        tasks.dispatch()
+
+    def failed(label):
+        nonlocal login_msg, pending_user
+        pending_user = None
+        if label == "Opening report":
+            report_cache[report_filename] = ["Unable to open the report. Reload files to retry."]
+        login_msg = "Could not finish the operation. Check local files and try again."
+        set_feedback("ERROR", f"{label} failed. Check local files and try again.")
+
+    def loaded(counts):
+        users, skipped, resources, _ = counts
+        set_feedback("INFO", f"Loaded {users} users ({skipped} skipped) and {resources} resources.")
+
+    def saved_report(message):
+        nonlocal report_saved_notice, report_scroll_offset, report_filename
+        report_saved_notice = message
+        if message.startswith("Exported"):
+            report_filename = "security_report.txt"
+            report_cache.pop(report_filename, None)
+            report_scroll_offset = 0
+            set_feedback("SUCCESS", message)
+        else:
+            set_feedback("ERROR", message)
+
+    def finished_batch(message):
+        nonlocal batch_scroll, report_scroll_offset, batch_heatmap, report_filename, report_saved_notice
+        if message.startswith("Exported"):
+            batch_scroll = report_scroll_offset = 0
+            batch_heatmap = True
+            report_filename = system.batch_filename
+            report_cache.pop(report_filename, None)
+            report_saved_notice = message
+            set_feedback("SUCCESS", message)
+        else:
+            set_feedback("ERROR", message)
+
+    def signed_in(result):
+        nonlocal current_user, current_screen, app_stage, fight_t, fight_sparks, login_pass, login_msg
+        nonlocal ca_user_id, ca_query, ca_offset, history_hidden_count, history_scroll
+        nonlocal history_filter, demo_hidden, ca_result_granted, ca_result_reason
+        user_obj, msg = result
+        if user_obj is None:
+            login_msg = msg
+            return
+        current_user = user_obj
+        current_screen = Screen.DASHBOARD
+        app_stage = "FIGHT_INTRO"
+        fight_t = 0.0
+        fight_sparks = []
+        login_pass = login_msg = ""
+        ca_user_id, ca_query = current_user.user_id, ""
+        ca_offset = history_hidden_count = history_scroll = 0
+        history_filter, demo_hidden = "ALL", False
+        ca_result_granted, ca_result_reason = None, ""
+        set_feedback("SUCCESS", f"Signed in as {user_obj.username} ({user_obj.role.name}).")
+
+    def reloaded(refreshed):
+        nonlocal system, file_view, current_user, matrix_draft, selected_role, app_stage
+        nonlocal login_msg, human_checked, ca_result_granted, ca_res_idx, active_sort_mode
+        if refreshed is system:
+            file_view = 4
+            set_feedback("ERROR", "Reload stopped. Current data and results kept. See file issues below.")
+            return
+        system = refreshed
+        report_cache.clear()
+        current_user = next((u for u in system.users if u.user_id == current_user.user_id
+                             and u.role == current_user.role and not u.locked
+                             and u.password_enc == current_user.password_enc), None)
+        matrix_draft = None
+        if current_user is None:
+            selected_role = None
+            app_stage = "LOGIN"
+            login_msg = "Account changed. Sign in again."
+            human_checked = False
+            return
+        if file_view == 4:
+            file_view = 0
+        ca_result_granted = None
+        ca_res_idx = 0
+        active_sort_mode = ""
+        skipped = len(system.issues.get("requests.txt", []))
+        notice = f"{skipped} skipped. See File issues." if skipped else "Previous results kept."
+        set_feedback("INFO" if skipped else "SUCCESS", f"Reloaded {len(system.users)} users and {len(system.requests)} requests. {notice}")
+
+    tasks.start("Loading Vaultify", loaded, ensure_system_data_loaded, system)
+    tasks.dispatch()
     while not window_should_close():
+        if tasks.label:
+            search_cache = None
+        tasks.poll(failed)
         dt = get_frame_time()
         anim_t += dt
         if banner_timer > 0:
             banner_timer = max(0.0, banner_timer - dt)
+        if scan_fx_t > 0:
+            scan_fx_t = max(0.0, scan_fx_t - dt)
 
-        mpos = get_mouse_position()
-        cursor_trail.append((mpos.x, mpos.y))
-        if len(cursor_trail) > 22:
+        screen_w, screen_h = max(1, get_screen_width()), max(1, get_screen_height())
+        view = Viewport.fit(screen_w, screen_h, fill=app_stage == "APP")
+        canvas_w = math.ceil(screen_w / view.scale) if app_stage == "APP" else 1280
+        canvas_h = math.ceil(screen_h / view.scale) if app_stage == "APP" else 720
+        world_x = math.floor(-view.left / view.scale) - 1
+        world_y = math.floor(-view.top / view.scale) - 1
+        world_w = math.ceil(screen_w / view.scale) + 2
+        world_h = math.ceil(screen_h / view.scale) + 2
+        pointer = get_mouse_position()
+        mpos = Vector2(*view.pointer(pointer.x, pointer.y))
+        cursor_in_window = (0 <= pointer.x < screen_w and 2 <= pointer.y < screen_h)
+        if cursor_trail and math.dist(cursor_trail[-1], (mpos.x, mpos.y)) > 110:
+            cursor_trail.clear()
+        if cursor_in_window:
+            cursor_trail.append((mpos.x, mpos.y))
+            if len(cursor_trail) > 22:
+                cursor_trail.pop(0)
+        elif cursor_trail:
             cursor_trail.pop(0)
 
         if is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
@@ -883,9 +1272,15 @@ def main():
                 ])
 
         begin_drawing()
+        clear_background(BG_DEEP_BLUE)
+        begin_mode_2d(Camera2D(Vector2(view.left, view.top), Vector2(0, 0), 0, view.scale))
+        begin_scissor_mode(0, 0, screen_w, screen_h)
 
         # ================= STAGE 1 & 2: MULTI-LAYER HEART INTRO & FADING TRAIL TRANSITION =================
-        if app_stage in ("INTRO", "FLY_OUT"):
+        if tasks.label and app_stage != "APP":
+            clear_background(VIOLET_DARK)
+            draw_skeleton(ui_font, tasks.label, anim_t, x=190, y=94, width=900, sprites=sprites)
+        elif app_stage in ("INTRO", "FLY_OUT"):
             clear_background(HEART_BAND_1)
 
             fly_expand = 0.0
@@ -895,7 +1290,7 @@ def main():
 
             pulse = math.sin(anim_t * 3.2) * 0.55
             band_palette = [HEART_BAND_2, HEART_BAND_3, HEART_BAND_1]
-            base_scales = [68.0, 60.0, 52.0, 44.5, 37.0, 29.5, 22.5, 16.0, 10.0, 4.8]
+            base_scales = [86.0, 77.0, 68.0, 60.0, 52.0, 44.5, 37.0, 29.5, 22.5, 16.0, 10.0, 4.8]
 
             for idx, b_sc in enumerate(base_scales):
                 direction = 1.0 if idx % 2 == 0 else -1.0
@@ -913,7 +1308,7 @@ def main():
 
             if app_stage == "FLY_OUT" and anim_t > 0.55:
                 fade_a = int(min((anim_t - 0.55) / 0.80, 1.0) * 255)
-                draw_rectangle_gradient_v(0, 0, 1280, 720, with_alpha(BG_DEEP_BLUE, fade_a), with_alpha(BG_ROYAL_PURPLE, fade_a))
+                draw_rectangle_gradient_v(world_x, world_y, world_w, world_h, with_alpha(BG_DEEP_BLUE, fade_a), with_alpha(BG_ROYAL_PURPLE, fade_a))
 
             hover = math.sin(anim_t * 3.8) * 7.0
             if app_stage == "INTRO":
@@ -977,12 +1372,13 @@ def main():
 
         # ================= STAGE 3: GRADIENT ROLE-FIRST LOGIN SCREEN =================
         elif app_stage == "LOGIN":
-            draw_rectangle_gradient_v(0, 0, 1280, 720, BG_DEEP_BLUE, BG_ROYAL_PURPLE)
+            draw_rectangle_gradient_v(world_x, world_y, world_w, world_h, BG_DEEP_BLUE, BG_ROYAL_PURPLE)
 
             bar_cols = [BLOSSOM_PINK, BUBBLES_BLUE, BUTTERCUP_GREEN, MOJO_PURPLE]
+            bar_w = math.ceil(world_w / 4)
             for i, col in enumerate(bar_cols):
-                draw_rectangle(i * 320, 0, 320, 6, col)
-                draw_rectangle(i * 320, 714, 320, 6, col)
+                draw_rectangle(world_x + i * bar_w, world_y, bar_w, 6, col)
+                draw_rectangle(world_x + i * bar_w, world_y + world_h - 6, bar_w, 6, col)
 
             for idx, (sx, sy, sr, ph) in enumerate(bg_stars):
                 tw = 0.65 + 0.35 * math.sin(anim_t * 2.8 + ph)
@@ -1100,7 +1496,7 @@ def main():
             login_user = handle_login_field(ui_font, u_rect, login_user, "Enter your username", 32, active_box == 1 and not captcha_open, False, anim_t)
 
             draw_ui_text(ui_font, "Password", 456, 452, 16, TEXT_LIGHT)
-            login_pass = handle_login_field(ui_font, p_rect, login_pass, "Enter your password", 32, active_box == 2 and not captcha_open, True, anim_t)
+            login_pass = handle_login_field(ui_font, p_rect, login_pass, "Enter your password", 64, active_box == 2 and not captcha_open, True, anim_t)
 
             robot_box = Rectangle(456, 524, 368, 52)
             draw_rectangle_rounded(robot_box, 0.2, 10, (52, 36, 118, 215))
@@ -1139,22 +1535,11 @@ def main():
                 if not human_checked:
                     login_msg = "Please complete the 'I'm not a robot' verification."
                 else:
-                    user_obj, msg = authenticate_with_detailed_errors(system, login_user, login_pass, selected_role)
-                    if user_obj is not None:
-                        current_user = user_obj
-                        current_screen = Screen.DASHBOARD
-                        app_stage = "FIGHT_INTRO"
-                        fight_t = 0.0
-                        fight_sparks = []
-                        login_pass = ""
-                        login_msg = ""
-                        ca_user_idx = 0
-                        ca_result_granted = None
-                        ca_result_reason = ""
-                        set_feedback("SUCCESS", f"Signed in as {user_obj.username} ({user_obj.role.name}).")
-                    else:
-                        login_msg = msg
+                    tasks.start("Signing in", signed_in, authenticate_with_detailed_errors,
+                                system, login_user, login_pass, selected_role)
 
+            if not system.users:
+                login_msg = "No valid accounts. Check data/users.txt and restart."
             if login_msg:
                 msg_w = measure_text_ex(ui_font, login_msg, 15, 1.0).x
                 draw_ui_text(ui_font, login_msg, 640 - msg_w / 2.0, 644, 15, TOXIC_GREEN if "Wrong" in login_msg else BLOSSOM_PINK)
@@ -1164,7 +1549,7 @@ def main():
             draw_ui_text(ui_font, foot, 640 - fw / 2.0, 690, 13, (155, 142, 200, 210))
 
             if captcha_open:
-                draw_rectangle(0, 0, 1280, 720, (10, 6, 26, 165))
+                draw_rectangle(world_x, world_y, world_w, world_h, (10, 6, 26, 165))
                 modal = Rectangle(465, 165, 350, 435)
                 draw_rectangle_rounded(modal, 0.06, 14, (32, 22, 74, 252))
                 draw_rectangle_rounded_lines(modal, 0.06, 14, BUBBLES_BLUE)
@@ -1234,7 +1619,7 @@ def main():
 
             # Dynamic battle background
             clear_background(BG_DEEP_BLUE)
-            draw_rectangle_gradient_v(0, 0, 1280, 720, BG_DEEP_BLUE, BG_ROYAL_PURPLE)
+            draw_rectangle_gradient_v(world_x, world_y, world_w, world_h, BG_DEEP_BLUE, BG_ROYAL_PURPLE)
 
             # Anime-style horizontal speed lines
             for i in range(18):
@@ -1401,14 +1786,22 @@ def main():
         # ================= STAGE 4: AUTHENTICATED VAULTIFY APPLICATION =================
         else:
             clear_background(VIOLET_DARK)
+            if not tasks.label and current_user.locked:
+                current_user = selected_role = matrix_draft = None
+                human_checked = show_register_form = show_edit_form = False
+                login_user = login_pass = reg_password = edit_password = ""
+                app_stage = "LOGIN"
+                login_msg = "Account locked. Ask an admin to review Alerts."
+                finish_frame()
+                continue
             threshold = getattr(system, "ALERT_THRESHOLD", 5)
-            resources = getattr(system, "resources", DEFAULT_RESOURCES) or DEFAULT_RESOURCES
+            resources = system.resources
 
             # --- 1. HEADER BAR (BLOSSOM PINK) ---
             HEADER_H = 60
-            draw_rectangle(0, 0, 1280, HEADER_H, (236, 62, 152, 255))
-            draw_rectangle(0, 0, 1280, 4, lighten_color(BLOSSOM_PINK, 0.35))
-            draw_rectangle(0, HEADER_H - 3, 1280, 3, OUTLINE_BLACK)
+            draw_rectangle(0, 0, canvas_w, HEADER_H, (236, 62, 152, 255))
+            draw_rectangle(0, 0, canvas_w, 4, lighten_color(BLOSSOM_PINK, 0.35))
+            draw_rectangle(0, HEADER_H - 3, canvas_w, 3, OUTLINE_BLACK)
 
             draw_circle(34, 30, 18, WHITE)
             draw_icon_heart(34, 30, 11, BLOSSOM_PINK)
@@ -1420,12 +1813,12 @@ def main():
             draw_ui_text(ui_font, "Data: Fictional", 230, 23, 13, WHITE)
 
             role_col = role_theme_color(current_user.role)
-            draw_sprite_key(sprites, role_to_sprite_key(current_user.role), 860, 30, 18)
+            draw_sprite_key(sprites, role_to_sprite_key(current_user.role), canvas_w - 420, 30, 18)
             uname_str = current_user.username
-            draw_ui_text(ui_font, uname_str, 886, 20, 19, WHITE)
+            draw_ui_text(ui_font, uname_str, canvas_w - 394, 20, 19, WHITE)
             uname_w = measure_text_ex(ui_font, uname_str, 19, 1.0).x
 
-            badge_x = 898 + uname_w
+            badge_x = canvas_w - 382 + uname_w
             badge_rect = Rectangle(badge_x, 16, 114, 28)
             draw_rectangle_rounded(badge_rect, 0.5, 10, OUTLINE_BLACK)
             draw_rectangle_rounded(Rectangle(badge_x + 2, 18, 110, 24), 0.5, 10, role_col)
@@ -1434,19 +1827,28 @@ def main():
             r_txt_col = OUTLINE_BLACK if current_user.role == Role.EMPLOYEE else WHITE
             draw_ui_text(ui_font, r_txt, badge_x + (114 - rtw) / 2.0, 23, 14, r_txt_col)
 
-            logout_rect = Rectangle(1152, 13, 108, 34)
-            if draw_styled_button(ui_font, logout_rect, "Logout", mpos, (56, 20, 74, 245), border_col=WHITE, font_size=15):
+            logout_rect = Rectangle(canvas_w - 128, 13, 108, 34)
+            if draw_styled_button(ui_font, logout_rect, "Logout", mpos, (56, 20, 74, 245), border_col=WHITE, font_size=15, disabled=bool(tasks.label)):
                 current_user = None
+                matrix_draft = None
+                selected_role = None
+                active_sort_mode = ""
+                reg_password = edit_password = login_pass = login_user = reg_name = ""
+                user_search_input = ""
+                selected_user_id = None
+                show_edit_form = show_register_form = human_checked = False
+                active_box = 1
+                scan_fx_t = 0.0
                 app_stage = "LOGIN"
                 login_msg = "Logged out safely."
-                end_drawing()
+                finish_frame()
                 continue
 
             # --- 2. SIDEBAR TABS (BUBBLES BLUE, SELECTED IN BLOSSOM PINK) ---
             SIDEBAR_W = 246
             STATUS_H = 30
-            draw_rectangle(0, HEADER_H, SIDEBAR_W, 720 - HEADER_H - STATUS_H, SIDEBAR_BLUE_BG)
-            draw_rectangle(SIDEBAR_W - 2, HEADER_H, 2, 720 - HEADER_H - STATUS_H, with_alpha(BUBBLES_BLUE, 150))
+            draw_rectangle(0, HEADER_H, SIDEBAR_W, canvas_h - HEADER_H - STATUS_H, SIDEBAR_BLUE_BG)
+            draw_rectangle(SIDEBAR_W - 2, HEADER_H, 2, canvas_h - HEADER_H - STATUS_H, with_alpha(BUBBLES_BLUE, 150))
 
             draw_ui_text(ui_font, "NAVIGATION", 20, HEADER_H + 14, 12, with_alpha(BUBBLES_BLUE, 210), spacing=1.8)
             tab_y = HEADER_H + 36
@@ -1472,13 +1874,27 @@ def main():
                     draw_ui_text(ui_font, label, 54, tab_y + 12, 16, TEXT_LIGHT if t_hov else lighten_color(BUBBLES_BLUE, 0.55))
 
                 if t_hov and is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+                    if scr != Screen.USERS:
+                        show_register_form = show_edit_form = False
+                        reg_password = edit_password = ""
+                    if scr == Screen.ACCESS_HISTORY:
+                        # Checks are appended in memory. Only Data Files should replace
+                        # the active log, after validating the complete snapshot.
+                        history_hidden_count = history_scroll = 0
+                        history_filter = "ALL"
+                        demo_hidden = False
+                    if scr == Screen.CHECK_ACCESS:
+                        ca_result_granted = None
+                    review_pending = False
+                    scan_fx_t = 0.0
+                    alerts_offset = file_scroll = batch_scroll = 0
                     current_screen = scr
                     active_box = 0
                     set_feedback("INFO", f"Opened {label}.")
                 tab_y += 49
 
             cx = SIDEBAR_W + 24
-            cw = 1280 - SIDEBAR_W - 48
+            cw = canvas_w - SIDEBAR_W - 48
             cy = HEADER_H + 14
 
             if banner_timer > 0 and banner_text:
@@ -1496,7 +1912,10 @@ def main():
                 cy += 44
 
             # ================= TAB 1: DASHBOARD HOME =================
-            if current_screen == Screen.DASHBOARD:
+            if tasks.label:
+                if pending_user is None or current_screen != Screen.USERS:
+                    draw_skeleton(ui_font, tasks.label, anim_t, cx, cy, cw, sprites=sprites)
+            elif current_screen == Screen.DASHBOARD:
                 total_u, granted_c, safe_c, flagged_c, denied_c, denied_per_res = get_dashboard_counts(system)
 
                 card_w = (cw - 3 * 16) / 4.0
@@ -1529,8 +1948,8 @@ def main():
                     draw_ui_text(ui_font, c_lbl, bx + 18, cy + 84, 14, TEXT_LIGHT)
 
                 lower_y = cy + card_h + 16
-                lower_h = (720 - STATUS_H - 12) - lower_y
-                left_w = 570
+                lower_h = (canvas_h - STATUS_H - 12) - lower_y
+                left_w = int(cw * 0.578)
                 right_x = cx + left_w + 18
                 right_w = cw - left_w - 18
 
@@ -1540,15 +1959,17 @@ def main():
                 draw_ui_text(ui_font, "Recent Activity (Last 6 Attempts)", cx + 18, lower_y + 14, 18, BUBBLES_BLUE)
                 draw_line(int(cx + 16), int(lower_y + 44), int(cx + left_w - 16), int(lower_y + 44), CARD_BORDER)
 
-                recent_items = list(reversed(system.history[-6:])) if system.history else []
+                recent_items = [r for r in reversed(system.history)
+                                if current_user.role in (Role.ADMIN, Role.MANAGER)
+                                or (r.user_id == current_user.user_id if r.user_id else r.username == current_user.username)][:6]
                 if not recent_items:
-                    draw_ui_text(ui_font, "No access attempts yet. Use 'Check Access' to test permissions.", cx + 18, lower_y + 66, 15, TEXT_MUTED)
+                    draw_empty(ui_font, sprites, anim_t, cx, lower_y+44, left_w, lower_h-44, "Use Check Access to test permissions.")
                 else:
                     for r_idx, rec in enumerate(recent_items):
                         ry = lower_y + 54 + r_idx * 44
                         if r_idx % 2 == 1:
                             draw_rectangle_rounded(Rectangle(cx + 12, ry - 4, left_w - 24, 36), 0.2, 6, CARD_ALT_BG)
-                        t_str = getattr(rec, "timestamp", "--:--")
+                        t_str = rec.timestamp.split()[-1]
                         u_str = getattr(rec, "username", "unknown")
                         res_str = getattr(rec, "resource", "-")
                         is_gr = getattr(rec, "granted", False)
@@ -1574,18 +1995,19 @@ def main():
                 bw_half = (right_w - 42) / 2.0
                 if draw_styled_button(ui_font, Rectangle(right_x + 16, lower_y + 44, bw_half, 36), "Check Access", mpos, BUTTERCUP_GREEN, text_col=OUTLINE_BLACK, font_size=14):
                     current_screen = Screen.CHECK_ACCESS
-                if draw_styled_button(ui_font, Rectangle(right_x + 26 + bw_half, lower_y + 44, bw_half, 36), "Register New User", mpos, BLOSSOM_PINK, font_size=14, disabled=not can_manage):
+                if draw_styled_button(ui_font, Rectangle(right_x + 26 + bw_half, lower_y + 44, bw_half, 36), "Register New User", mpos, BLOSSOM_PINK, font_size=14, disabled=current_user.role != Role.ADMIN):
                     current_screen = Screen.USERS
+                    active_box = 32
+                    reg_role_idx = Role.EMPLOYEE.value
                     show_register_form = True
                 if draw_styled_button(ui_font, Rectangle(right_x + 16, lower_y + 90, bw_half, 36), "View Alerts", mpos, MOJO_PURPLE, border_col=TOXIC_GREEN, font_size=14, disabled=not can_manage):
                     current_screen = Screen.ALERTS
                 if draw_styled_button(ui_font, Rectangle(right_x + 26 + bw_half, lower_y + 90, bw_half, 36), "Generate Report", mpos, BUBBLES_BLUE, text_col=OUTLINE_BLACK, font_size=14, disabled=not can_manage):
-                    system.export_security_report()
-                    report_saved_notice = "Saved to security_report.txt"
-                    set_feedback("SUCCESS", "Generated and saved to security_report.txt")
-                if draw_styled_button(ui_font, Rectangle(right_x + 16, lower_y + 136, right_w - 32, 36), "Load / Reload Data Files", mpos, (56, 42, 126, 255), border_col=BUBBLES_BLUE, font_size=14):
-                    ul, us, pl, ps = ensure_system_data_loaded(system)
-                    set_feedback("INFO", f"Reloaded data: {ul} users ({us} skipped), {pl} permission rows ({ps} skipped).")
+                    trigger_scan_fx("Generating Security Report", mode="scan", duration=0.95)
+                    tasks.start("Generating report", saved_report, system.export_security_report)
+                if draw_styled_button(ui_font, Rectangle(right_x + 16, lower_y + 136, right_w - 32, 36), "Load / Reload Data Files", mpos, (56, 42, 126, 255), border_col=BUBBLES_BLUE, font_size=14, disabled=current_user.role != Role.ADMIN):
+                    current_screen = Screen.LOAD_DATA
+                    set_feedback("INFO", "Use Reload Files to refresh inputs after saving your edits.")
 
                 bc_y = lower_y + qa_h + 14
                 bc_h = (lower_y + lower_h) - bc_y
@@ -1597,8 +2019,8 @@ def main():
                 max_den = max(denied_per_res + [1])
                 bar_max_w = right_w - 195
                 bar_palette = [BLOSSOM_PINK, BUBBLES_BLUE, MOJO_PURPLE, BUTTERCUP_GREEN]
-                for idx, res_name in enumerate(resources[:4]):
-                    by = bc_y + 38 + idx * 31
+                for idx, res_name in enumerate(resources[:5]):
+                    by = bc_y + 34 + idx * 27
                     cnt = denied_per_res[idx] if idx < len(denied_per_res) else 0
                     draw_ui_text(ui_font, res_name[:17], right_x + 16, by + 3, 13, TEXT_LIGHT)
                     track_x = right_x + 150
@@ -1609,10 +2031,10 @@ def main():
 
             # ================= TAB 2: USERS =================
             elif current_screen == Screen.USERS:
-                is_admin = (current_user.role == Role.ADMIN)
+                is_admin = system.is_admin(current_user)
                 s_rect = Rectangle(cx, cy, 310, 36)
-                if is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and check_collision_point_rec(mpos, s_rect):
-                    active_box = 30
+                if is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+                    active_box = 30 if check_collision_point_rec(mpos, s_rect) else 0
                 prev_search_input = user_search_input
                 user_search_input = handle_login_field(ui_font, s_rect, user_search_input, "Live search ID or Name...", 24, active_box == 30, False, anim_t, BUBBLES_BLUE)
                 if user_search_input != prev_search_input:
@@ -1630,12 +2052,23 @@ def main():
                     s_bg = s_col if is_s_active else CARD_BG
                     s_txt_col = s_active_txt if is_s_active else WHITE
                     if draw_styled_button(ui_font, Rectangle(sx, cy, sw, 36), s_lbl, mpos, s_bg, border_col=s_col, text_col=s_txt_col, font_size=s_fs):
+                        def sorted_users(result, previous=active_sort_mode, label=s_lbl):
+                            nonlocal active_sort_mode, user_scroll_offset
+                            if result is False:
+                                active_sort_mode = previous
+                                set_feedback("ERROR", "Risk calculation failed. Check rules and history.")
+                            else:
+                                user_scroll_offset = 0
+                                set_feedback("INFO", f"Sorted users by {label}.")
                         active_sort_mode = s_key
-                        system.insertion_sort(s_key)
-                        set_feedback("INFO", f"Sorted users by {s_lbl}.")
+                        trigger_scan_fx(f"Sorting Users by {s_lbl}", mode="load", duration=0.45)
+                        tasks.start(f"Sorting by {s_lbl}", sorted_users, system.insertion_sort, s_key)
 
                 act_y = cy + 46
                 if draw_styled_button(ui_font, Rectangle(cx, act_y, 175, 36), "+ Register New User", mpos, BLOSSOM_PINK, font_size=14, disabled=not is_admin):
+                    reg_password = edit_password = ""
+                    active_box = 32
+                    reg_role_idx = Role.EMPLOYEE.value
                     show_register_form = not show_register_form
                     if show_register_form:
                         show_edit_form = False
@@ -1648,30 +2081,41 @@ def main():
                         if idx_match is not None:
                             u_target = system.users[idx_match]
                             show_register_form = False
+                            reg_password = edit_password = ""
                             show_edit_form = True
                             edit_user_id = u_target.user_id
                             edit_name = u_target.username
                             edit_role_idx = u_target.role.value
                             edit_inline_error = ""
                             active_box = 33
+                if draw_styled_button(ui_font, Rectangle(cx + 512, act_y, 156, 36), "Check Lock by ID", mpos, CARD_BG, border_col=TOXIC_GREEN, font_size=13):
+                    target_id = user_search_input.strip() or selected_user_id or ""
+                    locked = system.lookup_lock(target_id)
+                    if locked is None:
+                        set_feedback("ERROR", "Enter a valid user ID or select a row first.")
+                    else:
+                        state = "LOCKED" if locked else "ACTIVE"
+                        set_feedback("INFO", f"Account {target_id} is {state}.")
                 if draw_styled_button(ui_font, Rectangle(cx + 350, act_y, 150, 36), "Binary Search ID", mpos, CARD_BG, border_col=BUBBLES_BLUE, font_size=13):
                     query_id = user_search_input.strip()
                     if not query_id:
                         set_feedback("ERROR", "Enter a User ID (e.g. U004) in the search box first.")
                     else:
-                        matched = system.binary_search_by_id(query_id)
-                        if matched is not None:
-                            active_sort_mode = "id"
-                            selected_user_id = matched.user_id
-                            user_search_input = matched.user_id
-                            user_scroll_offset = 0
-                            set_feedback("SUCCESS", f"Binary Search found {matched.user_id} ({matched.username}, {matched.role.name}).")
-                        else:
-                            set_feedback("ERROR", f"Binary Search: User ID '{query_id}' not found.")
+                        def found_user(matched, query=query_id):
+                            nonlocal active_sort_mode, selected_user_id, user_search_input, user_scroll_offset
+                            if matched is not None:
+                                active_sort_mode = "id"
+                                selected_user_id = user_search_input = matched.user_id
+                                user_scroll_offset = 0
+                                set_feedback("SUCCESS", f"Found {matched.user_id} ({matched.username}, {matched.role.name}).")
+                            else:
+                                set_feedback("ERROR", f"User ID '{query}' not found.")
+                        trigger_scan_fx("Running Binary Search", mode="load", duration=0.45)
+                        tasks.start("Searching users", found_user, system.binary_search_by_id, query_id)
 
                 table_y = act_y + 46
                 if show_register_form and is_admin:
-                    form_h = 112
+                    form_h = 132
                     f_rect = Rectangle(cx, table_y, cw, form_h)
                     draw_rectangle_rounded(f_rect, 0.12, 10, CARD_BG)
                     draw_rectangle_rounded_lines(f_rect, 0.12, 10, BLOSSOM_PINK)
@@ -1686,7 +2130,14 @@ def main():
                     nm_box = Rectangle(cx + 172, table_y + 40, 210, 34)
                     if is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and check_collision_point_rec(mpos, nm_box):
                         active_box = 32
+                    password_box = Rectangle(cx + 16, table_y + 84, 350, 34)
+                    if is_key_pressed(KEY_TAB):
+                        active_box = 32 if active_box == 34 else 34
+                    if is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and check_collision_point_rec(mpos, password_box):
+                        active_box = 34
                     reg_name = handle_login_field(ui_font, nm_box, reg_name, "Full Name / Username", 24, active_box == 32, False, anim_t, BLOSSOM_PINK)
+
+                    reg_password = handle_login_field(ui_font, password_box, reg_password, "Password (required)", 64, active_box == 34, True, anim_t)
 
                     for r in Role:
                         rb = Rectangle(cx + 394 + r.value * 94, table_y + 40, 88, 34)
@@ -1699,24 +2150,40 @@ def main():
                         if not clean_nm:
                             reg_inline_error = "Error: Name cannot be empty."
                         else:
-                            ok, msg = system.register_user(next_auto_id, clean_nm, "pass123", Role(reg_role_idx))
-                            if ok:
-                                reg_name, reg_inline_error = "", ""
-                                show_register_form = False
-                                set_feedback("SUCCESS", msg)
-                            else:
-                                reg_inline_error = msg
+                            pending_user = (next_auto_id, clean_nm, Role(reg_role_idx).name)
+                            def registered(result, uid=next_auto_id):
+                                nonlocal pending_user
+                                nonlocal reg_name, reg_password, reg_inline_error, user_search_input, ca_query
+                                nonlocal selected_user_id, ca_user_id, ca_offset, user_scroll_offset, ca_result_granted
+                                nonlocal reg_role_idx, show_register_form
+                                pending_user = None
+                                ok, msg = result
+                                if ok:
+                                    reg_name = reg_password = reg_inline_error = ""
+                                    user_search_input = ca_query = ""
+                                    selected_user_id = ca_user_id = uid
+                                    ca_offset = max(0, len(system.users) - 10)
+                                    user_scroll_offset = len(system.users) - 1
+                                    ca_result_granted = None
+                                    reg_role_idx = Role.EMPLOYEE.value
+                                    show_register_form = False
+                                else:
+                                    reg_inline_error = msg
+                                set_feedback("SUCCESS" if ok else "ERROR", msg)
+                            tasks.start(f"Adding {clean_nm}", registered, system.register_user,
+                                        next_auto_id, clean_nm, reg_password, Role(reg_role_idx), actor=current_user)
 
                     if draw_styled_button(ui_font, Rectangle(cx + cw - 96, table_y + 40, 82, 34), "Cancel", mpos, MOJO_PURPLE, font_size=14):
+                        reg_password = ""
                         show_register_form = False
                         reg_inline_error = ""
 
                     if reg_inline_error:
-                        draw_ui_text(ui_font, reg_inline_error, cx + 16, table_y + 84, 14, TOXIC_GREEN)
+                        draw_ui_text(ui_font, reg_inline_error, cx + 380, table_y + 94, 14, TOXIC_GREEN)
                     table_y += form_h + 12
 
                 if show_edit_form and is_admin:
-                    form_h = 112
+                    form_h = 132
                     e_rect = Rectangle(cx, table_y, cw, form_h)
                     draw_rectangle_rounded(e_rect, 0.12, 10, CARD_BG)
                     draw_rectangle_rounded_lines(e_rect, 0.12, 10, MOJO_PURPLE)
@@ -1732,7 +2199,14 @@ def main():
                     enm_box = Rectangle(cx + 172, table_y + 40, 210, 34)
                     if is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and check_collision_point_rec(mpos, enm_box):
                         active_box = 33
+                    password_box = Rectangle(cx + 16, table_y + 84, 350, 34)
+                    if is_key_pressed(KEY_TAB):
+                        active_box = 33 if active_box == 35 else 35
+                    if is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and check_collision_point_rec(mpos, password_box):
+                        active_box = 35
                     edit_name = handle_login_field(ui_font, enm_box, edit_name, "Username", 24, active_box == 33, False, anim_t, MOJO_PURPLE)
+
+                    edit_password = handle_login_field(ui_font, password_box, edit_password, "New password (blank keeps current)", 64, active_box == 35, True, anim_t)
 
                     for r in Role:
                         rb = Rectangle(cx + 394 + r.value * 94, table_y + 40, 88, 34)
@@ -1746,41 +2220,57 @@ def main():
                         if idx_match is None:
                             edit_inline_error = "Error: User no longer exists."
                         else:
-                            ok, msg = system.edit_user(idx_match, edit_name, Role(edit_role_idx), actor=current_user)
-                            if ok:
-                                show_edit_form = False
-                                edit_inline_error = ""
-                                set_feedback("SUCCESS", msg)
-                            else:
-                                edit_inline_error = msg
+                            pending_user = (edit_user_id, edit_name, Role(edit_role_idx).name)
+                            def edited(result):
+                                nonlocal edit_password, show_edit_form, edit_inline_error, pending_user
+                                pending_user = None
+                                ok, msg = result
+                                if ok:
+                                    edit_password = edit_inline_error = ""
+                                    show_edit_form = False
+                                else:
+                                    edit_inline_error = msg
+                                set_feedback("SUCCESS" if ok else "ERROR", msg)
+                            tasks.start(f"Saving {edit_name}", edited, system.edit_user,
+                                        idx_match, edit_name, Role(edit_role_idx), actor=current_user, password=edit_password)
 
                     if draw_styled_button(ui_font, Rectangle(cx + cw - 96, table_y + 40, 82, 34), "Cancel", mpos, MOJO_PURPLE, font_size=14):
+                        edit_password = ""
                         show_edit_form = False
                         edit_inline_error = ""
 
                     if edit_inline_error:
-                        draw_ui_text(ui_font, edit_inline_error, cx + 16, table_y + 84, 14, TOXIC_GREEN)
+                        draw_ui_text(ui_font, edit_inline_error, cx + 380, table_y + 94, 14, TOXIC_GREEN)
                     elif is_editing_self:
-                        draw_ui_text(ui_font, "Security policy: Admin cannot change their own role.", cx + 16, table_y + 84, 14, BUBBLES_BLUE)
+                        draw_ui_text(ui_font, "Security policy: Admin cannot change their own role.", cx + 380, table_y + 94, 14, BUBBLES_BLUE)
                     table_y += form_h + 12
 
                 live_query = user_search_input.strip()
-                filtered_users = system.linear_search(live_query) if live_query else list(system.users)
-                tbl_h = (720 - STATUS_H - 12) - table_y
+                if not live_query:
+                    filtered_users = system.users
+                else:
+                    if search_cache is None or search_cache[0] != live_query:
+                        search_cache = (live_query, system.linear_search(live_query))
+                    filtered_users = search_cache[1]
+                tbl_h = (canvas_h - STATUS_H - 12) - table_y
                 draw_rectangle_rounded(Rectangle(cx, table_y, cw, tbl_h), 0.06, 12, CARD_BG)
                 draw_rectangle_rounded_lines(Rectangle(cx, table_y, cw, tbl_h), 0.06, 12, CARD_BORDER)
 
-                cols_x = [cx + 22, cx + 135, cx + 365, cx + 565, cx + 775]
-                headers = ["ID", "Name", "Role", "Failed Attempts", "Status"]
+                col_scale = max(1.0, cw / 986.0)
+                cols_x = [cx + 22, cx + 135 * col_scale, cx + 365 * col_scale, cx + 565 * col_scale, cx + 775 * col_scale]
+                headers = ["ID", "Name", "Role", "Risk score" if active_sort_mode == "risk" else "Failed Attempts", "Status"]
                 for hx, htxt in zip(cols_x, headers):
                     draw_ui_text(ui_font, htxt, hx, table_y + 14, 16, BUBBLES_BLUE)
                 draw_line(int(cx + 14), int(table_y + 42), int(cx + cw - 14), int(table_y + 42), CARD_BORDER)
 
                 max_rows = max(1, int((tbl_h - 54) // 38))
                 wheel = int(get_mouse_wheel_move())
-                if wheel != 0:
-                    user_scroll_offset = max(0, min(max(0, len(filtered_users) - max_rows), user_scroll_offset - wheel))
+                user_scroll_offset = max(0, min(max(0, len(filtered_users) - max_rows), user_scroll_offset - wheel))
 
+                if not filtered_users:
+                    draw_empty(ui_font, sprites, anim_t, cx, table_y+48, cw, tbl_h-48,
+                               "Try another name or ID." if live_query else "Register a user to begin.",
+                               "No matching users" if live_query else "No data yet")
                 for row_i, u in enumerate(filtered_users[user_scroll_offset:user_scroll_offset + max_rows]):
                     ry = table_y + 50 + row_i * 38
                     row_rect = Rectangle(cx + 12, ry - 4, cw - 24, 34)
@@ -1794,28 +2284,70 @@ def main():
                         draw_rectangle_rounded(row_rect, 0.2, 6, CARD_ALT_BG)
 
                     is_flagged = (u.failed_attempts >= threshold)
-                    st_lbl = "FLAGGED" if is_flagged else ("LOCKED" if getattr(u, "locked", False) else "SAFE")
-                    st_col = TOXIC_GREEN if is_flagged else BUTTERCUP_GREEN
+                    st_lbl = "LOCKED" if u.locked else ("FLAGGED" if is_flagged else "SAFE")
+                    st_col = TOXIC_GREEN if is_flagged or u.locked else BUTTERCUP_GREEN
 
                     draw_ui_text(ui_font, u.user_id, cols_x[0], ry + 4, 16, TEXT_LIGHT)
                     draw_ui_text(ui_font, u.username, cols_x[1], ry + 4, 16, TEXT_LIGHT)
                     draw_ui_text(ui_font, u.role.name, cols_x[2], ry + 4, 16, role_theme_color(u.role))
-                    draw_ui_text(ui_font, str(u.failed_attempts), cols_x[3] + 45, ry + 4, 16, MOJO_PURPLE if is_flagged else TEXT_LIGHT)
+                    draw_ui_text(ui_font, str(u.risk_score if active_sort_mode == "risk" else u.failed_attempts), cols_x[3] + 45, ry + 4, 16, MOJO_PURPLE if is_flagged else TEXT_LIGHT)
                     draw_ui_text(ui_font, st_lbl, cols_x[4], ry + 4, 15, st_col)
 
             # ================= TAB 3: CHECK ACCESS =================
             elif current_screen == Screen.CHECK_ACCESS:
-                ca_user_idx = min(ca_user_idx, max(0, len(system.users) - 1))
-                left_panel = Rectangle(cx, cy, 430, (720 - STATUS_H - 12) - cy)
-                right_panel = Rectangle(cx + 448, cy, cw - 448, (720 - STATUS_H - 12) - cy)
+                left_panel = Rectangle(cx, cy, 430, (canvas_h - STATUS_H - 12) - cy)
+                right_panel = Rectangle(cx + 448, cy, cw - 448, (canvas_h - STATUS_H - 12) - cy)
 
                 draw_rectangle_rounded(left_panel, 0.08, 12, CARD_BG)
                 draw_rectangle_rounded_lines(left_panel, 0.08, 12, CARD_BORDER)
                 draw_ui_text(ui_font, "1. Select User", cx + 18, cy + 14, 18, BUBBLES_BLUE)
 
-                for idx, u in enumerate(system.users[:11]):
-                    ub = Rectangle(cx + 16, cy + 48 + idx * 41, 398, 35)
-                    is_u_sel = (ca_user_idx == idx)
+                search_box = Rectangle(cx + 16, cy + 45, 398, 34)
+                if is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+                    active_box = 36 if check_collision_point_rec(mpos, search_box) else 0
+                query = handle_login_field(ui_font, search_box, ca_query, "Search by name or ID", 30, active_box == 36, False, anim_t)
+                if query != ca_query:
+                    ca_query, ca_offset, ca_result_granted = query, 0, None
+                candidates = access_candidates(system, current_user, ca_query)
+                limit = 10
+                total_candidates = len(candidates)
+                max_scroll = max(0, total_candidates - limit)
+                sel_pos = next((pos for pos, (_, u) in enumerate(candidates) if u.user_id == ca_user_id), 0 if total_candidates else -1)
+                if sel_pos >= 0 and (ca_user_id is None or candidates[sel_pos][1].user_id != ca_user_id):
+                    ca_user_id = candidates[sel_pos][1].user_id
+                    ca_result_granted = None
+                if check_collision_point_rec(mpos, left_panel):
+                    wheel_delta = int(get_mouse_wheel_move())
+                    if wheel_delta:
+                        ca_offset = max(0, min(max_scroll, ca_offset - wheel_delta))
+                ca_offset = max(0, min(max_scroll, ca_offset))
+                pag_y = max(cy + 504, left_panel.y + left_panel.height - 46)
+                if draw_styled_button(ui_font, Rectangle(cx + 16, pag_y, 90, 32), "Previous", mpos, CARD_BG, border_col=BUBBLES_BLUE, font_size=14, disabled=sel_pos <= 0):
+                    sel_pos -= 1
+                    ca_user_id = candidates[sel_pos][1].user_id
+                    ca_result_granted = None
+                    if sel_pos < ca_offset:
+                        ca_offset = sel_pos
+                    elif sel_pos >= ca_offset + limit:
+                        ca_offset = sel_pos - limit + 1
+                if draw_styled_button(ui_font, Rectangle(cx + 324, pag_y, 90, 32), "Next", mpos, CARD_BG, border_col=BUBBLES_BLUE, font_size=14, disabled=sel_pos < 0 or sel_pos >= total_candidates - 1):
+                    sel_pos += 1
+                    ca_user_id = candidates[sel_pos][1].user_id
+                    ca_result_granted = None
+                    if sel_pos < ca_offset:
+                        ca_offset = sel_pos
+                    elif sel_pos >= ca_offset + limit:
+                        ca_offset = sel_pos - limit + 1
+                ca_offset = max(0, min(max_scroll, ca_offset))
+                page = candidates[ca_offset:ca_offset + limit]
+                count_text = f"{sel_pos + 1} of {total_candidates}" if sel_pos >= 0 else "No matching users"
+                count_w = measure_text_ex(ui_font, count_text, 15, 1.0).x
+                draw_ui_text(ui_font, count_text, cx + 215 - count_w / 2.0, pag_y + 8, 15, TEXT_LIGHT)
+                if not page:
+                    draw_empty(ui_font, sprites, anim_t, cx, cy+90, 430, 390, "Try another name or ID.", "No matching users")
+                for row, (idx, u) in enumerate(page):
+                    ub = Rectangle(cx + 16, cy + 88 + row * 41, 398, 35)
+                    is_u_sel = (ca_user_id == u.user_id)
                     rcol = role_theme_color(u.role)
                     if draw_styled_button(
                         ui_font, ub,
@@ -1826,7 +2358,9 @@ def main():
                         text_col=OUTLINE_BLACK if (is_u_sel and u.role == Role.EMPLOYEE) else WHITE,
                         font_size=14,
                     ):
-                        ca_user_idx = idx
+                        ca_user_id = u.user_id
+                        ca_result_granted = None
+                ca_user_idx = candidates[sel_pos][0] if sel_pos >= 0 else None
 
                 draw_rectangle_rounded(right_panel, 0.08, 12, CARD_BG)
                 draw_rectangle_rounded_lines(right_panel, 0.08, 12, CARD_BORDER)
@@ -1834,7 +2368,10 @@ def main():
                 rw = cw - 488
                 draw_ui_text(ui_font, "2. Select Target Resource", rx, cy + 14, 18, BLOSSOM_PINK)
 
-                res_list = resources[:5]
+                res_list = system.resources
+                if not res_list:
+                    draw_empty(ui_font, sprites, anim_t, rx, cy + 34, rw, 150, "Check permissions.txt.")
+                ca_res_idx = min(ca_res_idx, max(0, len(res_list)-1))
                 btn_w2 = (rw - 14) / 2.0
                 for idx, res_name in enumerate(res_list):
                     col_i = idx % 2
@@ -1849,20 +2386,36 @@ def main():
                         font_size=14,
                     ):
                         ca_res_idx = idx
+                        ca_result_granted = None
 
-                if draw_styled_button(ui_font, Rectangle(rx, cy + 188, rw, 44), "CHECK ACCESS", mpos, BLOSSOM_PINK, border_col=WHITE, font_size=18):
-                    if system.users and res_list:
-                        granted, reason = system.check_access(ca_user_idx, ca_res_idx)
-                        ca_result_granted = granted
-                        ca_result_reason = reason
-                        u_chk = system.users[ca_user_idx]
-                        res_chk = res_list[ca_res_idx]
-                        if granted:
-                            set_feedback("SUCCESS", f"GRANTED: {u_chk.username} accessed {res_chk}.")
-                        else:
-                            set_feedback("ERROR", f"DENIED: {u_chk.username} blocked from {res_chk}.")
+                if draw_styled_button(ui_font, Rectangle(rx, cy + 188, rw, 44), "CHECK ACCESS", mpos, BLOSSOM_PINK, border_col=WHITE, font_size=18, disabled=ca_user_idx is None or not res_list):
+                    if ca_user_idx is not None and res_list:
+                        def checked(result, user=system.users[ca_user_idx], resource=res_list[ca_res_idx]):
+                            nonlocal active_sort_mode, ca_result_granted, ca_result_reason
+                            granted, reason = result
+                            active_sort_mode = ""
+                            ca_result_granted, ca_result_reason = granted, reason
+                            if granted is None:
+                                set_feedback("ERROR", reason)
+                            elif system.analysis_error or system.lock_warning:
+                                set_feedback("ERROR", system.analysis_error or system.lock_warning)
+                            elif user.locked:
+                                set_feedback("ERROR", f"{user.username} is locked. Review Alerts for details.")
+                            elif granted:
+                                set_feedback("SUCCESS", f"GRANTED: {user.username} accessed {resource}.")
+                            else:
+                                set_feedback("ERROR", f"DENIED: {user.username} blocked from {resource}.")
+                        ca_result_granted = None
+                        target_u = system.users[ca_user_idx]
+                        trigger_scan_fx(
+                            f"Scanning {target_u.username} -> {res_list[ca_res_idx]}",
+                            mode="check",
+                            duration=0.60,
+                            role_key=role_to_sprite_key(target_u.role),
+                        )
+                        tasks.start("Checking access", checked, system.check_access, ca_user_idx, ca_res_idx, actor=current_user)
 
-                res_box = Rectangle(rx, cy + 248, rw, 220)
+                res_box = Rectangle(rx, cy + 248, rw, max(220, right_panel.height - 264))
                 if ca_result_granted is None:
                     draw_rectangle_rounded(res_box, 0.12, 12, CARD_ALT_BG)
                     draw_rectangle_rounded_lines(res_box, 0.12, 12, CARD_BORDER)
@@ -1880,21 +2433,42 @@ def main():
                     draw_ui_text(ui_font, "ACCESS DENIED", rx + 96, cy + 288, 34, TOXIC_GREEN)
                     draw_ui_text(ui_font, ca_result_reason, rx + 28, cy + 352, 17, WHITE)
 
+                if scan_fx_t > 0 and scan_fx_mode == "check" and scan_fx_dur > 0:
+                    draw_character_scan_overlay(
+                        ui_font, sprites, scan_fx_label, "check",
+                        1.0 - (scan_fx_t / scan_fx_dur), anim_t,
+                        res_box.x, res_box.y, res_box.width, res_box.height,
+                        role_key=scan_fx_role,
+                    )
+
             # ================= TAB 4: PERMISSION MATRIX =================
             elif current_screen == Screen.PERMISSION_MATRIX:
-                is_admin = (current_user.role == Role.ADMIN)
+                if matrix_draft is None:
+                    matrix_draft = [row[:] for row in system.permission_matrix]
+                is_admin = system.is_admin(current_user)
                 draw_ui_text(ui_font, "Role x Resource Permission Matrix", cx, cy + 4, 22, TEXT_LIGHT)
-                mode_note = "ADMIN Mode: Click any cell to toggle permission, then Save." if is_admin else "View-Only Mode (Current user role row highlighted)"
+                mode_note = "Save or discard edits before reloading files." if is_admin else "View-Only Mode (Current user role row highlighted)"
                 draw_ui_text(ui_font, mode_note, cx, cy + 34, 15, TOXIC_GREEN if is_admin else TEXT_MUTED)
 
                 if is_admin:
+                    if draw_styled_button(ui_font, Rectangle(cx + cw - 380, cy + 8, 132, 40), "Discard edits", mpos,
+                                          CARD_BG, border_col=BLOSSOM_PINK, font_size=14, disabled=matrix_draft == system.permission_matrix):
+                        matrix_draft = [row[:] for row in system.permission_matrix]
+                        set_feedback("INFO", "Restored saved permissions.")
                     if draw_styled_button(ui_font, Rectangle(cx + cw - 235, cy + 8, 235, 40), "Save to permissions.txt", mpos, BUTTERCUP_GREEN, text_col=OUTLINE_BLACK, font_size=15):
-                        ok, msg = persist_permission_matrix(system)
-                        set_feedback("SUCCESS" if ok else "ERROR", msg)
+                        def saved_matrix(result):
+                            ok, msg = result
+                            if ok:
+                                system.permission_matrix = [row[:] for row in matrix_draft]
+                            set_feedback("SUCCESS" if ok else "ERROR", msg)
+                        trigger_scan_fx("Saving Permission Matrix", mode="load", duration=0.55)
+                        tasks.start("Saving permissions", saved_matrix, persist_permission_matrix, system, matrix_draft)
 
-                num_cols = max(1, len(resources))
+                if not resources:
+                    draw_empty(ui_font, sprites, anim_t, cx + 190, cy + 78, cw - 190, 390, "Check data/permissions.txt.")
+                num_cols = len(resources)
                 grid_y = cy + 68
-                col_w = (cw - 200) / float(num_cols)
+                col_w = (cw - 200) / max(1, num_cols)
                 row_h = 84
 
                 for c_idx, res_name in enumerate(resources):
@@ -1920,7 +2494,7 @@ def main():
                     for c_idx in range(num_cols):
                         cell_x = cx + 195 + c_idx * col_w + 6
                         cell_rect = Rectangle(cell_x, ry + 12, col_w - 12, row_h - 24)
-                        allowed = (system.permission_matrix[r.value][c_idx] == 1)
+                        allowed = (matrix_draft[r.value][c_idx] == 1)
                         c_hov = is_admin and check_collision_point_rec(mpos, cell_rect)
 
                         c_bg = with_alpha(BUTTERCUP_GREEN, 55) if allowed else with_alpha(MOJO_PURPLE, 55)
@@ -1938,9 +2512,9 @@ def main():
                             draw_ui_text(ui_font, "DENY", mid_x - 8, mid_y - 7, 14, lighten_color(MOJO_PURPLE, 0.35))
 
                         if c_hov and is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-                            system.permission_matrix[r.value][c_idx] = 0 if allowed else 1
-                            new_state = "ALLOWED" if system.permission_matrix[r.value][c_idx] == 1 else "DENIED"
-                            set_feedback("INFO", f"Toggled {r.name} -> {resources[c_idx]} to {new_state}.")
+                            matrix_draft[r.value][c_idx] = 0 if allowed else 1
+                            new_state = "ALLOWED" if matrix_draft[r.value][c_idx] == 1 else "DENIED"
+                            set_feedback("INFO", f"Unsaved change. {r.name} -> {resources[c_idx]} set to {new_state}. Click Save to apply.")
 
             # ================= TAB 5: ACCESS HISTORY =================
             elif current_screen == Screen.ACCESS_HISTORY:
@@ -1952,43 +2526,48 @@ def main():
                     fb = Rectangle(cx + idx * 108, cy, 100, 36)
                     is_f = (history_filter == f_key)
                     if draw_styled_button(ui_font, fb, f_lbl, mpos, f_col if is_f else CARD_BG, border_col=f_col, text_col=OUTLINE_BLACK if (is_f and f_key != "DENIED") else WHITE, font_size=14):
+                        if f_key == "ALL":
+                            history_hidden_count = 0
+                            demo_hidden = False
                         history_filter = f_key
                         history_scroll = 0
 
+                visible_hist, demo = history_rows(system, history_hidden_count, demo_hidden, history_filter)
                 if draw_styled_button(ui_font, Rectangle(cx + cw - 244, cy, 116, 36), "Clear View", mpos, CARD_BG, border_col=BLOSSOM_PINK, font_size=14):
                     history_hidden_count = len(system.history)
+                    demo_hidden = True
+                    visible_hist, demo = [], False
                     history_scroll = 0
                     set_feedback("INFO", "Cleared current view (underlying audit log preserved).")
 
-                if draw_styled_button(ui_font, Rectangle(cx + cw - 120, cy, 120, 36), "Export", mpos, BUTTERCUP_GREEN, text_col=OUTLINE_BLACK, font_size=14):
-                    system.export_security_report()
-                    set_feedback("SUCCESS", "Exported access history & summary to security_report.txt.")
+                if draw_styled_button(ui_font, Rectangle(cx + cw - 120, cy, 120, 36), "Export", mpos, BUTTERCUP_GREEN, text_col=OUTLINE_BLACK, font_size=14, disabled=demo):
+                    trigger_scan_fx("Exporting Security Report", mode="scan", duration=0.95)
+                    tasks.start("Generating report", saved_report, system.export_security_report)
 
-                visible_hist = system.history[history_hidden_count:]
-                if history_filter == "GRANTED":
-                    visible_hist = [h for h in visible_hist if getattr(h, "granted", False)]
-                elif history_filter == "DENIED":
-                    visible_hist = [h for h in visible_hist if not getattr(h, "granted", True)]
-                visible_hist = list(reversed(visible_hist))
+                note = "Demo only" if demo else ("Click All to restore" if demo_hidden else system.history_error or f"{len(visible_hist)} entries")
+                draw_ui_text(ui_font, note, cx + 336, cy + 10, 14, TEXT_MUTED)
 
                 tbl_y = cy + 48
-                tbl_h = (720 - STATUS_H - 12) - tbl_y
+                tbl_h = (canvas_h - STATUS_H - 12) - tbl_y
                 draw_rectangle_rounded(Rectangle(cx, tbl_y, cw, tbl_h), 0.06, 12, CARD_BG)
                 draw_rectangle_rounded_lines(Rectangle(cx, tbl_y, cw, tbl_h), 0.06, 12, CARD_BORDER)
 
-                h_cols = [cx + 22, cx + 145, cx + 275, cx + 475, cx + 745]
+                col_scale = max(1.0, cw / 986.0)
+                h_cols = [cx + 22, cx + 210 * col_scale, cx + 310 * col_scale, cx + 475 * col_scale, cx + 745 * col_scale]
                 for hx, htxt in zip(h_cols, ["Time", "User ID", "Name", "Resource", "Result"]):
                     draw_ui_text(ui_font, htxt, hx, tbl_y + 14, 16, BUBBLES_BLUE)
                 draw_line(int(cx + 14), int(tbl_y + 42), int(cx + cw - 14), int(tbl_y + 42), CARD_BORDER)
 
                 max_h_rows = max(1, int((tbl_h - 54) // 36))
                 wheel = int(get_mouse_wheel_move())
-                if wheel != 0:
-                    history_scroll = max(0, min(max(0, len(visible_hist) - max_h_rows), history_scroll - wheel))
+                history_scroll = max(0, min(max(0, len(visible_hist) - max_h_rows), history_scroll - wheel))
 
                 if not visible_hist:
-                    draw_ui_text(ui_font, "No matching history entries to display.", cx + 24, tbl_y + 64, 16, TEXT_MUTED)
-                else:
+                    hint = "Select All to restore saved checks." if demo_hidden else "Try another filter or use Check Access."
+                    draw_empty(ui_font, sprites, anim_t, cx, tbl_y+48, cw, tbl_h-48, hint, "No matching checks")
+                elif demo:
+                    draw_empty(ui_font, sprites, anim_t, cx, tbl_y+170, cw, tbl_h-170, "The rows above are examples. Use Check Access to add a record.")
+                if visible_hist:
                     for r_i, rec in enumerate(visible_hist[history_scroll:history_scroll + max_h_rows]):
                         ry = tbl_y + 50 + r_i * 36
                         if r_i % 2 == 1:
@@ -1996,7 +2575,7 @@ def main():
 
                         t_val = getattr(rec, "timestamp", "--:--")
                         u_name = getattr(rec, "username", "-")
-                        u_id = getattr(rec, "user_id", next((u.user_id for u in system.users if u.username == u_name), "U---"))
+                        u_id = rec.user_id or next((u.user_id for u in system.users if u.username == u_name), "U---")
                         res_val = getattr(rec, "resource", "-")
                         gr = getattr(rec, "granted", False)
 
@@ -2006,75 +2585,167 @@ def main():
                         draw_ui_text(ui_font, res_val, h_cols[3], ry + 4, 15, lighten_color(BUBBLES_BLUE, 0.5))
                         draw_ui_text(ui_font, "GRANTED" if gr else "DENIED", h_cols[4], ry + 4, 15, BUTTERCUP_GREEN if gr else MOJO_PURPLE)
 
-            # ================= TAB 6: ALERTS =================
-            elif current_screen == Screen.ALERTS:
-                is_admin = (current_user.role == Role.ADMIN)
-                flagged_alerts = system.get_sorted_flagged_users(threshold)
+            elif current_screen == Screen.LOAD_DATA:
+                draw_ui_text(ui_font, "Data Files", cx, cy + 6, 23, TEXT_LIGHT)
+                if draw_styled_button(ui_font, Rectangle(cx + cw - 166, cy, 166, 38), "Reload Files", mpos, BLOSSOM_PINK, disabled=current_user.role != Role.ADMIN):
+                    file_scroll = 0
+                    if matrix_draft is not None and matrix_draft != system.permission_matrix:
+                        set_feedback("ERROR", "Save or discard edits in Permission Matrix before reloading files.")
+                    else:
+                        trigger_scan_fx("Scanning & Reloading Data Files", mode="scan", duration=0.85)
+                        tasks.start("Refreshing files", reloaded, reload_files, system)
 
-                hdr_box = Rectangle(cx, cy, cw, 64)
-                draw_rectangle_rounded(hdr_box, 0.16, 12, CARD_BG)
-                draw_rectangle_rounded_lines(hdr_box, 0.16, 12, MOJO_PURPLE)
-                draw_icon_crown_m(cx + 34, cy + 32, 16, MOJO_PURPLE, TOXIC_GREEN)
-                draw_ui_text(ui_font, "Security Alerts & Flagged Accounts", cx + 64, cy + 12, 20, WHITE)
-                draw_ui_text(ui_font, f"Rule Policy: Flag at {threshold}+ denied attempts (sorted by C++ severity)", cx + 64, cy + 38, 14, TOXIC_GREEN)
+                entries = [("users.txt", len(system.users)), ("permissions.txt", len(system.resources)),
+                           ("requests.txt", len(system.requests)), ("rules.txt", len(system.rules))]
+                errors = system.reload_errors or [msg for group in system.issues.values() for msg in group]
+                errors = errors + [msg for msg in (system.analysis_error, system.lock_warning) if msg]
+                if draw_styled_button(ui_font, Rectangle(cx + cw - 332, cy, 154, 38), f"File issues ({len(errors)})", mpos,
+                                      CARD_BG, border_col=TOXIC_GREEN if errors else CARD_BORDER, font_size=14):
+                    file_view, file_scroll = 4, 0
+                for i, (filename, count) in enumerate(entries):
+                    left = cx + i * (cw + 12) / 4
+                    card = Rectangle(left, cy + 58, (cw - 36)/4, 78)
+                    hover = check_collision_point_rec(mpos, card)
+                    if hover and is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+                        file_view, file_scroll = i, 0
+                    draw_rectangle_rounded(card, 0.18, 8, CARD_ALT_BG if file_view == i or hover else CARD_BG)
+                    draw_rectangle_rounded_lines(card, 0.18, 8, BUBBLES_BLUE if file_view == i else CARD_BORDER)
+                    draw_ui_text(ui_font, filename, left + 15, cy + 70, 16, BUBBLES_BLUE)
+                    draw_ui_text(ui_font, f"{count} loaded", left + 15, cy + 99, 19, TEXT_LIGHT)
+                hint = "Select a file above to preview its loaded rows. Scroll to see more."
+                if file_view == 2:
+                    hint = f"{system.request_matches()} of {len(system.requests)} requests match Users. The bundled sample uses separate demo accounts."
+                if system.reload_errors:
+                    hint = "Reload failed. Previews show the last good data. Open File issues for details."
+                draw_ui_text(ui_font, hint, cx, cy + 153, 15, TEXT_MUTED)
+                headers, rows = file_preview(system, file_view, errors)
+                file_scroll = draw_records(ui_font, cx, cy + 185, cw, canvas_h - 42 - cy - 185,
+                    headers, rows, file_scroll, "No file issues found." if file_view == 4 else "No rows loaded. See File issues.", sprites, anim_t)
 
-                if draw_styled_button(ui_font, Rectangle(cx + cw - 205, cy + 13, 188, 38), "Reset Attempts", mpos, BUTTERCUP_GREEN, text_col=OUTLINE_BLACK, font_size=15, disabled=not is_admin):
-                    for u in system.users:
-                        u.failed_attempts = 0
-                        if hasattr(u, "locked"):
-                            u.locked = False
-                    set_feedback("SUCCESS", "ADMIN reset all user failed-attempt counters to 0.")
-
-                list_y = cy + 78
-                if not flagged_alerts:
-                    ok_box = Rectangle(cx, list_y, cw, 110)
-                    draw_rectangle_rounded(ok_box, 0.12, 12, CARD_BG)
-                    draw_rectangle_rounded_lines(ok_box, 0.12, 12, BUTTERCUP_GREEN)
-                    draw_icon_bolt(cx + 38, list_y + 55, 18, BUTTERCUP_GREEN)
-                    draw_ui_text(ui_font, f"All clear! No accounts have reached {threshold}+ denied attempts.", cx + 72, list_y + 44, 18, BUTTERCUP_GREEN)
+            elif current_screen == Screen.PROCESS_REQUESTS:
+                matches = system.request_matches()
+                draw_ui_text(ui_font, "Process Requests", cx, cy + 6, 21, TEXT_LIGHT)
+                draw_ui_text(ui_font, f"requests.txt    /    {len(system.requests)} rows    /    {matches} match Users", cx + 400, cy + 9, 16, BUBBLES_BLUE)
+                hint = ("Run User File checks matching requests.txt rows. Replay History retests saved checks with current permissions."
+                        if matches else "No file IDs match Users. Run Demo for the sample, or Replay History to test your users with current permissions.")
+                draw_ui_text(ui_font, hint, cx, cy + 44, 15, TEXT_MUTED)
+                options = [("Run Demo", 0, not system.requests), ("Run User File", 178, not matches),
+                           ("Replay History", 356, not system.history)]
+                scan_titles = ("Running Demo Security Scan", "Scanning User Request File", "Replaying Access History Scan")
+                for i, (label, left, disabled) in enumerate(options):
+                    if draw_styled_button(ui_font, Rectangle(cx + left, cy + 78, 166, 38), label, mpos,
+                                          BLOSSOM_PINK if i == 0 else MOJO_PURPLE, disabled=disabled):
+                        trigger_scan_fx(scan_titles[i], mode="scan", duration=1.05)
+                        tasks.start("Processing requests", finished_batch, system.process_batch, i == 0, replay=i == 2)
+                batch = system.batch
+                if batch:
+                    denied = sum(not rec.granted for rec in batch.history)
+                    msg = (f"Last run: {system.batch_label}    /    {len(batch.history)} checks    /    {denied} denied    /    "
+                           f"{len(batch.alerts)} alerts    /    {len(batch.locked_ids())} locked    /    {system.batch_skipped} skipped")
+                    if draw_styled_button(ui_font, Rectangle(cx + cw - 150, cy + 78, 150, 38), "View Report", mpos, CARD_BG, border_col=BUBBLES_BLUE):
+                        report_filename = system.batch_filename
+                        report_saved_notice = ""
+                        report_scroll_offset = 0
+                        current_screen = Screen.REPORTS
+                    rows = [(r.timestamp[-8:], r.user_id, r.username[:18], r.resource, "GRANTED" if r.granted else "DENIED")
+                            for r in batch.history]
+                    headers = [(20, "Time"), (140, "ID"), (235, "Name"), (475, "Resource"), (788, "Result")]
                 else:
-                    for idx, (u, sev_lbl) in enumerate(flagged_alerts[:8]):
-                        ay = list_y + idx * 62
-                        a_rect = Rectangle(cx, ay, cw, 52)
-                        draw_rectangle_rounded(a_rect, 0.16, 10, CARD_BG)
-                        draw_rectangle_rounded_lines(a_rect, 0.16, 10, BLOSSOM_PINK if sev_lbl == "CRITICAL" else TOXIC_GREEN)
-                        draw_icon_crown_m(cx + 30, ay + 26, 14, MOJO_PURPLE, TOXIC_GREEN)
-                        draw_ui_text(ui_font, f"[{sev_lbl}]  {u.user_id}  -  {u.username}  ({u.role.name})", cx + 58, ay + 16, 17, WHITE)
+                    msg = f"Input preview    /    {len(system.history)} saved checks available for replay. Simulations leave your accounts and logs unchanged."
+                    headers, rows = file_preview(system, 2, [])
+                draw_ui_text(ui_font, msg, cx, cy + 134, 15, TEXT_MUTED)
+                batch_scroll = draw_records(ui_font, cx, cy + 168, cw, canvas_h - 42 - cy - 168, headers, rows,
+                                            batch_scroll, "No requests loaded. Check Data Files or make a check in Check Access.", sprites, anim_t)
 
-                        pill = Rectangle(cx + cw - 220, ay + 11, 200, 30)
-                        draw_rectangle_rounded(pill, 0.45, 8, MOJO_PURPLE)
-                        draw_ui_text(ui_font, f"{u.failed_attempts} Failed Attempts", cx + cw - 202, ay + 18, 14, TOXIC_GREEN)
+            elif current_screen == Screen.HEATMAP:
+                draw_ui_text(ui_font, "Access Heatmap", cx, cy + 6, 23, TEXT_LIGHT)
+                if draw_styled_button(ui_font, Rectangle(cx + cw - 300, cy, 138, 38), "Saved checks", mpos, BLOSSOM_PINK if not batch_heatmap else CARD_BG):
+                    batch_heatmap = False
+                if draw_styled_button(ui_font, Rectangle(cx + cw - 150, cy, 150, 38), "Latest batch", mpos, BLOSSOM_PINK if batch_heatmap else CARD_BG, disabled=not system.batch):
+                    batch_heatmap = True
+                source = system.batch if batch_heatmap and system.batch else system
+                if source.analysis_error:
+                    draw_ui_text(ui_font, source.analysis_error, cx, cy + 72, 16, TOXIC_GREEN)
+                else:
+                    if not source.history:
+                        draw_empty(ui_font, sprites, anim_t, cx, cy+66, cw, 420, "Run a batch or check access to populate the heatmap.")
+                    else:
+                        draw_heatmap(ui_font, cx, cy + 66, cw, source)
+
+            elif current_screen == Screen.ALERTS:
+                admin = system.is_admin(current_user)
+                draw_ui_text(ui_font, "Alerts and account locks", cx, cy + 7, 22, TEXT_LIGHT)
+                if draw_styled_button(ui_font, Rectangle(cx + cw - 380, cy, 172, 38), "Reset Attempts", mpos, MOJO_PURPLE, disabled=not admin):
+                    def reset_done(ok):
+                        set_feedback("SUCCESS" if ok else "ERROR", "Login and denial counts reset. Risk unchanged." if ok else "Reset failed.")
+                    trigger_scan_fx("Resetting Security Counters", mode="scan", duration=0.75)
+                    tasks.start("Resetting attempts", reset_done, system.reset_attempts, current_user)
+                label = "Confirm Review" if review_pending else "Review & Reset Risk"
+                if draw_styled_button(ui_font, Rectangle(cx + cw - 198, cy, 198, 38), label, mpos, BLOSSOM_PINK, font_size=15, disabled=not admin):
+                    if review_pending:
+                        review_pending = False
+                        def review_done(ok):
+                            set_feedback("SUCCESS" if ok else "ERROR", "Risk reset. Saved history preserved." if ok else "Unable to save review.")
+                        trigger_scan_fx("Recalculating Risk & Alerts", mode="scan", duration=0.90)
+                        tasks.start("Reviewing risk", review_done, system.review_risk, current_user)
+                    else:
+                        review_pending = True
+                note = "Confirm to clear all active risk alerts and risk locks. Leave this tab to cancel." if review_pending else f"Risk locks at {LOCK_THRESHOLD} points. Login locks after 3 failed logins. Batch alerts appear in their report."
+                draw_ui_text(ui_font, system.analysis_error or system.lock_warning or note, cx, cy + 56, 15, TOXIC_GREEN if review_pending else TEXT_MUTED)
+                by_id = {int(u.user_id.lstrip("U")): u for u in system.users}
+                rows = [(u.user_id, u.username[:18], "Risk threshold" if u.risk_score >= LOCK_THRESHOLD else "Login failures",
+                         "LOCKED", u.risk_score) for u in system.users if u.locked]
+                for uid, when, severity, rule in system.alerts:
+                    user = by_id.get(uid)
+                    rows.append((user.user_id if user else f"U{uid:03d}", user.username[:18] if user else "Unknown",
+                                 rule.replace("_", " ").title() + "  " + when, severity, user.risk_score if user else "-"))
+                rows.extend((u.user_id, u.username[:18], f"{u.failed_attempts} denied checks", "FLAGGED", u.risk_score)
+                            for u in system.users if u.failed_attempts >= threshold and not u.locked)
+                alerts_offset = draw_records(ui_font, cx, cy + 94, cw, canvas_h - 42 - cy - 94,
+                    [(20, "ID"), (112, "Name"), (306, "Event"), (736, "Status"), (880, "Risk")],
+                    rows, alerts_offset, "No current alerts or locks.", sprites, anim_t)
 
             # ================= TAB 7: REPORTS =================
             elif current_screen == Screen.REPORTS:
                 if draw_styled_button(ui_font, Rectangle(cx, cy, 260, 44), "Generate Security Report", mpos, BLOSSOM_PINK, border_col=WHITE, font_size=16):
-                    export_msg = system.export_security_report()
-                    report_saved_notice = export_msg
-                    report_scroll_offset = 0
-                    set_feedback("SUCCESS", export_msg)
+                    trigger_scan_fx("Generating Security Report", mode="scan", duration=0.95)
+                    tasks.start("Generating report", saved_report, system.export_security_report)
+
+                if draw_styled_button(ui_font, Rectangle(cx + 274, cy, 170, 44), "Run Demo Batch", mpos, BUBBLES_BLUE, text_col=OUTLINE_BLACK):
+                    trigger_scan_fx("Running Demo Batch Scan", mode="scan", duration=1.05)
+                    tasks.start("Running demo", finished_batch, system.run_demo)
 
                 if report_saved_notice:
-                    draw_ui_text(ui_font, report_saved_notice, cx + 280, cy + 13, 17, BUTTERCUP_GREEN)
+                    draw_ui_text(ui_font, report_saved_notice, cx + 454, cy + 13, 15, BUTTERCUP_GREEN if report_saved_notice.startswith("Exported") else BLOSSOM_PINK)
 
                 prev_y = cy + 58
-                prev_h = (720 - STATUS_H - 12) - prev_y
+                prev_h = (canvas_h - STATUS_H - 12) - prev_y
                 draw_rectangle_rounded(Rectangle(cx, prev_y, cw, prev_h), 0.06, 12, CARD_BG)
                 draw_rectangle_rounded_lines(Rectangle(cx, prev_y, cw, prev_h), 0.06, 12, BUBBLES_BLUE)
-                draw_ui_text(ui_font, "Report Preview (data/security_report.txt - C++ 6-Section Output)", cx + 20, prev_y + 14, 17, BUBBLES_BLUE)
+                draw_ui_text(ui_font, f"Report Preview (data/{report_filename})", cx + 20, prev_y + 14, 17, BUBBLES_BLUE)
                 draw_line(int(cx + 16), int(prev_y + 42), int(cx + cw - 16), int(prev_y + 42), CARD_BORDER)
 
-                rep_lines = system.get_security_report_preview_lines()
+                if report_filename not in report_cache and not tasks.label:
+                    tasks.start("Opening report", lambda lines, key=report_filename: report_cache.update({key: lines}),
+                                system.get_security_report_preview_lines, system.data_dir / report_filename)
+                rep_lines = report_cache.get(report_filename, [])
+                if not rep_lines and tasks.label:
+                    for i in range(8):
+                        draw_rectangle_rounded(Rectangle(cx+22, prev_y+60+i*42, cw*(.65 if i%3 else .42), 15),
+                                               .8, 8, with_alpha(TEXT_MUTED, 75 + 38 * math.sin(4*anim_t-i*.4)))
+                elif not rep_lines:
+                    draw_empty(ui_font, sprites, anim_t, cx, prev_y+46, cw, prev_h-46, "Generate a report to see the results here.")
                 max_rep_rows = max(1, int((prev_h - 58) // 24))
                 rep_wheel = int(get_mouse_wheel_move())
-                if rep_wheel != 0:
-                    report_scroll_offset = max(0, min(max(0, len(rep_lines) - max_rep_rows), report_scroll_offset - rep_wheel))
+                report_scroll_offset = max(0, min(max(0, len(rep_lines) - max_rep_rows), report_scroll_offset - rep_wheel))
+                max_chars = max(96, int((cw - 44) / 8.2))
                 for idx, line in enumerate(rep_lines[report_scroll_offset:report_scroll_offset + max_rep_rows]):
                     col_l = TOXIC_GREEN if ("LOCKED" in line or "CRITICAL" in line) else (BLOSSOM_PINK if ("===" in line or line.startswith("[")) else TEXT_LIGHT)
-                    draw_ui_text(ui_font, line[:96], cx + 22, prev_y + 50 + idx * 24, 14, col_l)
+                    draw_ui_text(ui_font, line[:max_chars], cx + 22, prev_y + 50 + idx * 24, 14, col_l)
 
             # ================= TAB 8: HELP / ABOUT =================
             elif current_screen == Screen.ABOUT:
-                ab_h = (720 - STATUS_H - 12) - cy
+                ab_h = (canvas_h - STATUS_H - 12) - cy
                 draw_rectangle_rounded(Rectangle(cx, cy, cw, ab_h), 0.06, 12, CARD_BG)
                 draw_rectangle_rounded_lines(Rectangle(cx, cy, cw, ab_h), 0.06, 12, BLOSSOM_PINK)
 
@@ -2086,7 +2757,7 @@ def main():
                     "1. Select a character role on the sign-in screen (Blossom=Admin, Bubbles=Manager, Buttercup=Employee, Mojo=Guest).",
                     "2. Use 'Check Access' to test whether a user can open protected company resources.",
                     "3. View the 4x5 'Permission Matrix' (Admins can toggle cells and save to permissions.txt).",
-                    "4. Monitor repeated denials in 'Alerts' (flagged at 5+ failed attempts) and export reports.",
+                    "4. Use Data Files to reload inputs, Process Requests to test a batch, and Heatmap to compare time blocks.",
                 ]
                 for idx, st in enumerate(steps):
                     draw_ui_text(ui_font, st, cx + 32, cy + 122 + idx * 28, 15, TEXT_LIGHT)
@@ -2104,12 +2775,41 @@ def main():
                     draw_ui_text(ui_font, title_c, cx + 78, ry + 4, 16, role_theme_color(r_e))
                     draw_ui_text(ui_font, desc_c, cx + 275, ry + 4, 15, TEXT_LIGHT)
 
+            if pending_user and current_screen == Screen.USERS:
+                draw_rectangle(SIDEBAR_W, HEADER_H, canvas_w-SIDEBAR_W, canvas_h - 90, VIOLET_DARK)
+                draw_skeleton(ui_font, "Users", anim_t, cx, 80, cw, sprites=sprites)
+                draw_rectangle(cx, 114, cw, 140, VIOLET_DARK)
+                draw_pending_user(ui_font, pending_user, anim_t, cx, cw, sprites=sprites)
+
+            if scan_fx_t > 0 and scan_fx_mode != "check" and scan_fx_dur > 0 and not tasks.label:
+                draw_character_scan_overlay(
+                    ui_font, sprites, scan_fx_label, scan_fx_mode,
+                    1.0 - (scan_fx_t / scan_fx_dur), anim_t,
+                    SIDEBAR_W + 12, HEADER_H + 8, canvas_w - SIDEBAR_W - 24, canvas_h - HEADER_H - STATUS_H - 16,
+                    role_key=scan_fx_role,
+                )
+
+            # Fade the content panel only. Navigation and hit areas stay stationary.
+            if previous_page != current_screen:
+                previous_page, transition = current_screen, 0.20
+            if transition > 0:
+                amount = (transition / .20) ** 2
+                draw_rectangle(SIDEBAR_W, HEADER_H, canvas_w-SIDEBAR_W, canvas_h - 90, with_alpha(VIOLET_DARK, 150 * amount))
+                draw_rectangle(SIDEBAR_W, HEADER_H, int((canvas_w-SIDEBAR_W)*(1-amount)), 3, with_alpha(BUBBLES_BLUE, 255*amount))
+                transition = max(0, transition - dt)
             # --- PERSISTENT BOTTOM STATUS BAR ---
-            sb_y = 720 - STATUS_H
-            draw_rectangle(0, sb_y, 1280, STATUS_H, (12, 18, 48, 255))
-            draw_line(0, sb_y, 1280, sb_y, with_alpha(BUBBLES_BLUE, 140))
+            sb_y = canvas_h - STATUS_H
+            draw_rectangle(0, sb_y, canvas_w, STATUS_H, (12, 18, 48, 255))
+            draw_line(0, sb_y, canvas_w, sb_y, with_alpha(BUBBLES_BLUE, 140))
             draw_circle(18, sb_y + 15, 5, BUTTERCUP_GREEN)
             draw_ui_text(ui_font, status_bar_text, 32, sb_y + 8, 13, TEXT_LIGHT)
+
+        if app_stage != "APP":
+            previous_page = None
+        if tasks.label:
+            draw_rectangle(0, canvas_h - 30, canvas_w, 30, BG_DEEP_BLUE)
+            draw_ui_text(ui_font, tasks.label + "...", 32, canvas_h - 23, 15, BUBBLES_BLUE)
+            draw_rectangle(int((anim_t * 540) % (canvas_w + 210)) - 210, canvas_h - 33, 210, 3, BLOSSOM_PINK)
 
         # ================= GLOBAL RAINBOW STAR CURSOR & CLICK STAR BURSTS =================
         n_trail = len(cursor_trail)
@@ -2133,10 +2833,12 @@ def main():
                 ccol = (int(cs[5]), int(cs[6]), int(cs[7]), int(cs[4] * 255))
                 draw_star(cs[0], cs[1], cs[8] * cs[4] + 2.0, anim_t * 240.0, ccol, outline=True)
 
-        draw_star(mpos.x, mpos.y, 13.5, anim_t * 140.0, STAR_YELLOW, outline=True)
+        if cursor_in_window:
+            draw_star(mpos.x, mpos.y, 13.5, anim_t * 140.0, STAR_YELLOW, outline=True)
 
-        end_drawing()
+        finish_frame()
 
+    tasks.close()
     show_cursor()
     for tex in sprites.values():
         unload_texture(tex)

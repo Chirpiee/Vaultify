@@ -1,0 +1,81 @@
+DEMO DATA ONLY
+==========================================================================
+VAULTIFY SECURITY REPORT
+==========================================================================
+
+[1. SUMMARY]
+Total Users:        8
+Total Requests:     25
+Total Alerts:       4
+Total Locked Users: 1
+
+[2. USERS]
+ID      NAME              ROLE        FAILED  RISK    STATUS    
+--------------------------------------------------------------------------
+U001    Aster             ADMIN       0       3       ACTIVE    
+U002    Briar             MANAGER     0       0       ACTIVE    
+U003    Cloud             EMPLOYEE    3       5       ACTIVE    
+U004    Dew               GUEST       4       10      LOCKED    
+U005    Ember             EMPLOYEE    2       0       ACTIVE    
+U006    Fern              GUEST       0       0       ACTIVE    
+U007    Gale              MANAGER     0       0       ACTIVE    
+U008    Haze              ADMIN       0       0       ACTIVE    
+
+[3. ALERTS]
+SEVERITY  TIME      RULE                USER_ID REASON
+--------------------------------------------------------------------------
+HIGH      08:02:00  REPEATED_DENIALS    U004    Repeated denied access requests detected.
+HIGH      08:02:00  PRIVILEGE_PROBING   U004    Privilege probing across multiple resources detected.
+HIGH      09:01:00  REPEATED_DENIALS    U003    Repeated denied access requests detected.
+MEDIUM    01:00:00  OFF_HOURS           U001    Sensitive resource accessed during off-hours.
+
+[4. RISK TABLE]
+ID      NAME              RISK    STATUS    
+--------------------------------------------------------------------------
+U004    Dew               10      LOCKED    
+U003    Cloud             5       ACTIVE    
+U001    Aster             3       ACTIVE    
+U002    Briar             0       ACTIVE    
+U005    Ember             0       ACTIVE    
+U006    Fern              0       ACTIVE    
+U007    Gale              0       ACTIVE    
+U008    Haze              0       ACTIVE    
+
+[5. LOCKED USERS]
+- ID U004 (Dew)
+
+[6. ACCESS HEATMAP]
+RESOURCE              00-03  04-07  08-11  12-15  16-19  20-23
+--------------------------------------------------------------
+PUBLIC_NOTICES            1      0      0      2      1      1
+GENERAL_DOCS              0      1      1      1      1      0
+EMPLOYEE_RECORDS          0      0      4      0      1      0
+FINANCIAL_REPORTS         0      1      3      0      1      1
+SYSTEM_SETTINGS           1      0      2      1      0      1
+
+[Access history - newest first]
+23:59:59 | U006 | Fern | PUBLIC_NOTICES | GRANTED
+21:00:00 | U008 | Haze | FINANCIAL_REPORTS | GRANTED
+20:00:00 | U001 | Aster | SYSTEM_SETTINGS | GRANTED
+19:00:00 | U005 | Ember | GENERAL_DOCS | GRANTED
+18:00:00 | U006 | Fern | PUBLIC_NOTICES | GRANTED
+17:00:00 | U002 | Briar | EMPLOYEE_RECORDS | GRANTED
+16:00:00 | U007 | Gale | FINANCIAL_REPORTS | GRANTED
+15:00:00 | U005 | Ember | PUBLIC_NOTICES | GRANTED
+14:00:00 | U003 | Cloud | GENERAL_DOCS | GRANTED
+13:00:00 | U006 | Fern | PUBLIC_NOTICES | GRANTED
+12:00:00 | U008 | Haze | SYSTEM_SETTINGS | GRANTED
+11:00:00 | U007 | Gale | EMPLOYEE_RECORDS | GRANTED
+10:01:00 | U005 | Ember | EMPLOYEE_RECORDS | DENIED
+10:00:00 | U005 | Ember | EMPLOYEE_RECORDS | DENIED
+09:01:00 | U003 | Cloud | FINANCIAL_REPORTS | DENIED
+09:00:30 | U003 | Cloud | FINANCIAL_REPORTS | DENIED
+09:00:00 | U003 | Cloud | FINANCIAL_REPORTS | DENIED
+08:02:10 | U004 | Dew | SYSTEM_SETTINGS | DENIED
+08:02:00 | U004 | Dew | SYSTEM_SETTINGS | DENIED
+08:01:00 | U004 | Dew | EMPLOYEE_RECORDS | DENIED
+08:00:00 | U004 | Dew | GENERAL_DOCS | DENIED
+06:00:00 | U002 | Briar | FINANCIAL_REPORTS | GRANTED
+04:30:00 | U002 | Briar | GENERAL_DOCS | GRANTED
+02:00:00 | U006 | Fern | PUBLIC_NOTICES | GRANTED
+01:00:00 | U001 | Aster | SYSTEM_SETTINGS | GRANTED

@@ -244,6 +244,17 @@ int loadRules(const std::string& filename, std::vector<Rule>& rules) {
             continue;
         }
 
+        bool duplicate = false;
+        for (const Rule& rule : rules) {
+            if (rule.name == name) duplicate = true;
+        }
+        if (duplicate || (name == "OFF_HOURS" && (n1 >= n2 || n2 > 24)) ||
+            (name != "OFF_HOURS" && (n1 == 0 || n2 == 0)) ||
+            (name == "PRIVILEGE_PROBING" && n1 > NUM_RESOURCES)) {
+            std::cout << "Line " << lineNum << " skipped: invalid rule bounds or duplicate.\n";
+            ++skipped;
+            continue;
+        }
         Rule r = { name, n1, n2, sev };
         rules.push_back(r);
         loaded++;

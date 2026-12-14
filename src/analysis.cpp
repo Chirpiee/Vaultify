@@ -63,6 +63,9 @@ void buildHeatmap(
     int numRows,
     int numCols
 ) {
+    if (!heatmap || numRows <= 0 || numCols <= 0) return;
+    if (numCols > NUM_TIME_BLOCKS) numCols = NUM_TIME_BLOCKS;
+    if (numRows > NUM_RESOURCES) numRows = NUM_RESOURCES;
     for (int i = 0; i < numRows; i++) {
         for (int j = 0; j < numCols; j++) {
             heatmap[i][j] = 0;

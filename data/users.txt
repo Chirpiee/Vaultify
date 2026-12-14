@@ -1,11 +1,12 @@
-U005,professor,vflhqfh456,ADMIN,0
-U001,blossom,ohdghu456,ADMIN,0
-U002,bubbles,vzhhw456,MANAGER,1
-U007,msbellam,vhfuhw456,MANAGER,0
-U009,fuzzy,oxpsnlqv456,EMPLOYEE,3
-U003,buttercup,wrxjk456,GUEST,2
-U004,mojo,hyLo456,GUEST,6
-U006,mayor,slfnoh456,GUEST,6
-U008,him,fkdrv456,GUEST,7
-U010,princess,prqhb456,GUEST,5
-U999,TestUser,sdvv,EMPLOYEE,0
+U001,blossom,pbkdf2_sha256$ca98aae848e4a309ec07d4be8cdb683b$d1182b981195fcc8bdc19f871e70ac9356dca233565ee2f11bb754b756df25f8,ADMIN,0,0
+U002,bubbles,vzhhw456,MANAGER,0,0
+U003,buttercup,wrxjk456,GUEST,0,0
+U004,mojo,hyLo456,GUEST,0,0
+U005,professor,vflhqfh456,ADMIN,0,0
+U006,mayor,slfnoh456,GUEST,0,0
+U007,msbellam,vhfuhw456,MANAGER,0,0
+U008,him,fkdrv456,GUEST,0,0
+U009,fuzzy,oxpsnlqv456,EMPLOYEE,0,0
+U010,princess,prqhb456,GUEST,0,0
+U999,TestUser,sdvv,EMPLOYEE,0,0
+U1000,Mr Bean,pbkdf2_sha256$7ff83f9c3c9966e31284e5a4f2cb6859$4b0441842c3e884216026a1794c05112bdfa8732daeadcb57ac33e4d31a1bde6,EMPLOYEE,0,0

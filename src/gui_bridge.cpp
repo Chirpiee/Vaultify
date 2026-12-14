@@ -364,6 +364,9 @@ VAULTIFY_API int vaultify_check_access(
         if (matrixFlat == nullptr || outReason == nullptr || reasonCapacity <= 0) {
             return -1;
         }
+        if (roleVal < 0 || roleVal >= NUM_ROLES) {
+            return BRIDGE_ERROR;
+        }
         Role role = sanitizeRole(roleVal);
         if (resourceVal < 0 || resourceVal >= NUM_RESOURCES) {
             if (outReason && reasonCapacity > 0) {
@@ -467,6 +470,84 @@ VAULTIFY_API int vaultify_resource_to_text(int resourceVal, char* outBuffer, int
         return 1;
     } catch (...) {
         return 0;
+    }
+}
+
+// The GUI passes validated rows in file order. A non-null matrix means a batch
+// to evaluate. Saved history always retains its original decisions.
+VAULTIFY_API int vaultify_analyze(
+    CUser* input, int count, int* rows, int rowCount, const int* matrix,
+    const int* parameters, int start, int* result, int capacity, const char* report,
+    const int* loginLocks
+) {
+    try {
+        if (!parameters || !result || start < 0 || start > rowCount ||
+            rowCount < 0 || rowCount > MAX_BRIDGE_ITEMS || (rowCount && !rows) ||
+            count < 0 || count > MAX_BRIDGE_ITEMS || capacity < 30 + 12 * count)
+            return BRIDGE_ERROR;
+        std::vector<User> users;
+        if (!convertUsers(input, count, users)) return BRIDGE_ERROR;
+        std::vector<AccessRequest> requests;
+        for (int i = 0; i < rowCount; ++i) {
+            const int* row = rows + 4 * i;
+            if (row[0] < 0 || row[1] <= 0 || row[2] < 0 || row[2] >= NUM_RESOURCES ||
+                (row[3] != GRANTED && row[3] != DENIED)) return BRIDGE_ERROR;
+            requests.push_back({row[0], row[1], static_cast<Resource>(row[2]), static_cast<Decision>(row[3])});
+        }
+        if (matrix) {
+            int cells[NUM_ROLES][NUM_RESOURCES] = {};
+            for (int r = 0; r < NUM_ROLES; ++r)
+                for (int c = 0; c < NUM_RESOURCES; ++c)
+                    cells[r][c] = matrix[r * NUM_RESOURCES + c];
+            if (processRequests(requests, users, cells)) return BRIDGE_ERROR;
+            for (int i = 0; i < rowCount; ++i) rows[4 * i + 3] = requests[i].decision;
+        }
+        const char* names[] = {"REPEATED_DENIALS", "PRIVILEGE_PROBING", "OFF_HOURS"};
+        std::vector<Rule> rules;
+        for (int i = 0; i < 3; ++i) {
+            const int* rule = parameters + 3 * i;
+            if (rule[2] < LOW || rule[2] > CRITICAL || rule[0] < 0 || rule[1] <= 0 ||
+                (i < 2 && !rule[0]) || (i == 1 && rule[0] > NUM_RESOURCES) ||
+                (i == 2 && (rule[0] >= rule[1] || rule[1] > 24))) return BRIDGE_ERROR;
+            rules.push_back({names[i], rule[0], rule[1], static_cast<Severity>(rule[2])});
+        }
+        std::vector<AccessRequest> active(requests.begin() + start, requests.end());
+        std::vector<Alert> alerts;
+        runDetection(active, rules, alerts);
+        sortAlerts(alerts);
+        calculateRiskScores(alerts, users);
+        for (int i = 0; i < count; ++i) {
+            input[i].riskScore = users[i].riskScore;
+            input[i].failedCount = users[i].failedCount;
+        }
+        int heatmap[NUM_RESOURCES][NUM_TIME_BLOCKS] = {};
+        buildHeatmap(requests, heatmap, NUM_RESOURCES, NUM_TIME_BLOCKS);
+        int index = 0;
+        for (const auto& row : heatmap)
+            for (int cell : row) result[index++] = cell;
+        // Each alert occupies four integers after the 30 heatmap cells.
+        for (Alert& alert : alerts) {
+            if (index + 4 > capacity) return BRIDGE_ERROR;
+            result[index++] = alert.userId;
+            result[index++] = alert.time;
+            result[index++] = alert.severity;
+            result[index++] = alert.ruleName == names[0] ? 0 : (alert.ruleName == names[1] ? 1 : 2);
+            alert.time %= SECONDS_PER_DAY;
+        }
+        if (report) {
+            std::vector<int> locked;
+            // Include independent sign-in locks without changing reported risk scores.
+            std::vector<User> lockCandidates = users;
+            for (int i = 0; loginLocks && i < count; ++i) {
+                if (loginLocks[i]) lockCandidates[i].riskScore = LOCK_THRESHOLD;
+            }
+            buildLockedList(lockCandidates, locked);
+            if (!writeSecurityReport(users, requests, alerts, locked, heatmap,
+                                     NUM_RESOURCES, NUM_TIME_BLOCKS, report)) return BRIDGE_ERROR;
+        }
+        return static_cast<int>(alerts.size());
+    } catch (...) {
+        return BRIDGE_ERROR;
     }
 }
 
